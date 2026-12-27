@@ -25,6 +25,14 @@ import spoken_choices
 KEY = "_alexa_actions_correlated_v2"
 TOKEN = re.compile(r"[1-9][0-9]{31}\Z")
 PROBE = "12345678901234567890123456789012"
+# The guide and both hosts use the same English interaction model.
+LOCALES = {
+    "en-AU": "English (Australia)",
+    "en-CA": "English (Canada)",
+    "en-IN": "English (India)",
+    "en-GB": "English (UK)",
+    "en-US": "English (US)",
+}
 
 
 def identity(hi):
@@ -201,8 +209,8 @@ class RequestHandler(AbstractRequestHandler):
         attrs = hi.attributes_manager.session_attributes
         is_intent = utils.is_request_type("IntentRequest")(hi)
         name = utils.get_intent_name(hi) if is_intent else None
-        if request.locale != "en-GB":
-            return terminal(hi)
+        if not isinstance(request.locale, str) or request.locale not in LOCALES:
+            return terminal(hi, "This language is not supported by the notification skill.")
         if name == "OpenOffer":
             # Reject a transformed token rather than stripping/normalizing.
             token = utils.get_slot_value(hi, "OfferToken")

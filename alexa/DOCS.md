@@ -2,7 +2,7 @@
 
 The app runs the skill backend on your Home Assistant machine. It needs no NAS
 container or AWS Lambda. Amazon still handles speech recognition, the skill
-registration and account linking. Use a private English (UK) development skill.
+registration and account linking. Use a private development skill.
 
 ## Before you start
 
@@ -14,6 +14,10 @@ registration and account linking. Use a private English (UK) development skill.
   inside your network. If necessary use split DNS. A remote access URL alone
   does not provide a route to the app.
 - An Amazon Developer account associated with your Echo.
+- Check **Alexa app → Devices → your Echo → Settings → Language**. Match the
+  full device language, even if your address or browser language differs.
+  The five-locale preview accepts English (Australia `en-AU`, Canada `en-CA`,
+  India `en-IN`, UK `en-GB` or US `en-US`). Version 0.1.0 only accepts `en-GB`.
 
 ## Install and open the guide
 
@@ -23,13 +27,29 @@ registration and account linking. Use a private English (UK) development skill.
    your machine; the first install needs internet access and can take a few minutes.
 3. Start the app with its defaults. Choose **Open Web UI**. The guide works
    before setup; the Alexa route returns HTTP 503 until configured.
-4. Follow the five steps. The guide generates an en-GB model, endpoint,
+4. Follow the five steps. The guide generates an English model, endpoint,
    NGINX snippet, account linking URLs and app settings. You save the model
    and skill settings in the [Alexa Developer Console](https://developer.amazon.com/alexa/console/ask).
    Copy the generated app settings into **Configuration → Edit in YAML**,
    save and restart the app. In-progress edits are lost if you close the guide.
 5. Reopen the guide to check the saved settings. Enable **Start on boot** and
    **Watchdog** if desired. The watchdog checks the local listeners, not Alexa.
+
+## Create the skill and build the model
+
+1. In **Skills → Create Skill**, enter `Alexa Actionable Notifications` as the
+   display name. Choose the primary locale shown in the guide for your Echo.
+2. Select **Other → Custom → Provision your own**, then **Start from Scratch**.
+   Check the review page against the guide, click **Create Skill** and wait
+   for the initial build. The app provides the hosting.
+3. In **Skills → View Skill ID**, copy the new ID into the guide. Enter your
+   public Home Assistant address, spoken invocation name and sending integration.
+4. Download the JSON in step 2. In **Build**, select the matching locale,
+   open **Interaction Model → JSON Editor**, upload, **Save Model**, then
+   **Build Model**. Wait for success. Alexa uses the console locale, not the
+   filename. All five locales share English phrases and slots. For another
+   listed locale, add it to the skill, upload and build again. Verify each
+   model with Amazon and a real Echo; offline tests cannot confirm recognition.
 
 ## Configuration
 
@@ -68,7 +88,10 @@ in memory. It needs outbound HTTPS to Amazon S3 and Home Assistant.
 ## Link and verify
 
 Use the [account linking instructions](https://github.com/DaFern/ha-alexa-actionable-notifications/blob/main/alexa/README.md#3-link-the-account)
-with the guide's regional URLs. The linked account needs administrator rights
+with the guide's regional URLs. In step 4, select the region of the Amazon
+account separately from the Echo language. Copy the complete Client ID,
+including the final slash. The locale and region guide your console choices;
+neither is an app configuration key. The linked account needs administrator rights
 for these actions. Only link to a backend you control. No long-lived access
 token or client secret belongs in the app configuration.
 

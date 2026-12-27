@@ -20,25 +20,54 @@
   <article hidden>
     <section>
       <h1>Create your skill</h1>
-      <p>In the <a href="https://developer.amazon.com/alexa/console/ask" target="_blank" rel="noopener noreferrer">Alexa Developer Console ↗</a>, choose <b>Create Skill</b> with English (UK), Custom, Provision your own and Start from Scratch. Copy the skill ID here.</p>
-      <p>Install <a href="https://github.com/DaFern/ha-alexa-actionable-notifications#install" target="_blank" rel="noopener noreferrer">the Home Assistant integration ↗</a> and Alexa Media Player first, or select an existing compatible integration below.</p>
+      <p>Keep this guide open while you work in the Amazon console. Use the Amazon account registered to your Echo.</p>
+      <label>Echo language
+        <select id="locale" required aria-describedby="languageHint">
+          <option value="">Choose your Echo’s language…</option>
+        </select>
+      </label>
+      <small id="languageHint">In the Alexa app, open Devices → your Echo → Settings → Language. Match the full language and country shown there, even if you live elsewhere. Only the five English options listed here are supported in this preview.</small>
+      <h2>In the Alexa Developer Console</h2>
+      <ol>
+        <li>Open the <a href="https://developer.amazon.com/alexa/console/ask" target="_blank" rel="noopener noreferrer">Alexa Developer Console ↗</a> and select <b>Skills → Create Skill</b>.</li>
+        <li><b>Name, Locale:</b> enter <b>Alexa Actionable Notifications</b> as the display name. Set the primary locale to <b id="primaryLocale">the Echo language selected above</b>. Click <b>Next</b>.</li>
+        <li><b>Experience, Model, Hosting service:</b> choose <b>Other</b>, then <b>Custom</b> (look under <b>Remaining models</b> if needed). Choose <b>Provision your own</b> because this app hosts the skill. Click <b>Next</b>.</li>
+        <li><b>Templates:</b> select <b>Start from Scratch</b>, then <b>Next</b>.</li>
+        <li><b>Review:</b> compare the settings below. Use <b>Back</b> to correct any differences, then click <b>Create Skill</b>. Wait for <b>Full Build Successful</b>.</li>
+      </ol>
+      <dl class="review">
+        <dt>Skill name</dt><dd>Alexa Actionable Notifications</dd>
+        <dt>Primary locale</dt><dd id="reviewLocale">Choose an Echo language above</dd>
+        <dt>Experience</dt><dd>Other</dd>
+        <dt>Model</dt><dd>Custom</dd>
+        <dt>Hosting</dt><dd>Provision your own</dd>
+        <dt>Template</dt><dd>Start from Scratch</dd>
+      </dl>
+      <h2>Back in this guide</h2>
+      <p>In Amazon’s <b>Skills</b> list, find the new skill and click <b>View Skill ID</b>. Copy the entire ID starting with <b>amzn1.ask.skill.</b> and paste it below.</p>
       <label>Alexa skill ID<input id="skill_id" autocomplete="off" placeholder="amzn1.ask.skill.…" required maxlength="145"></label>
       <label>Public Home Assistant address<input id="ha_url" type="url" placeholder="https://ha.example.org" required></label>
-      <small>Use the HTTPS origin on port 443. Leave out paths, credentials and query strings.</small>
+      <small>Use your public HTTPS address on port 443. The guide adds /alexa-notifications in step 3.</small>
       <label>Invocation name<input id="invocation_name" maxlength="60" required></label>
-      <small>Match the name configured in Home Assistant. Do not include “Alexa”.</small>
+      <small>This is the spoken name, for example “notification helper”. Leave out “Alexa”. Use the same words in your Home Assistant integration and every language model.</small>
       <label>Integration<select id="backend">
         <option value="alexa_actionable_notifications">Alexa Actionable Notifications</option>
         <option value="music_assistant_chapters">Music Assistant Chapters</option>
         <option value="adventures">Adventures</option>
       </select></label>
-      <p class="note">This guide prepares settings in your browser. Save them in the app's Configuration tab in step 5.</p>
+      <small>For a new setup, <a href="https://github.com/DaFern/ha-alexa-actionable-notifications#install" target="_blank" rel="noopener noreferrer">install Alexa Actionable Notifications and Alexa Media Player ↗</a>. Choose Music Assistant Chapters or Adventures only if that integration already sends your questions. One app serves one integration.</small>
+      <p class="note">This guide prepares settings in your browser. Save them in the app’s Configuration tab in step 5. Closing the guide loses unsaved entries.</p>
     </section>
     <section hidden>
-      <h1>Build the English (UK) model</h1>
-      <p>Download your model for <b id="modelName"></b>. In the developer console, open <b>Build → Interaction Model → JSON Editor</b>. Upload this file, then save and build the model.</p>
-      <button class="primary" id="download">Download en-GB.json ↓</button>
-      <p>It includes numeric answers, durations, book titles, dynamic choices and follow-up questions. Home Assistant supplies the choices and whisper setting at runtime.</p>
+      <h1>Build the <span id="modelLocale"></span> model</h1>
+      <p>Download the English model with your invocation name: <b id="modelName"></b>.</p>
+      <button class="primary" id="download">Download model ↓</button>
+      <ol>
+        <li>Open your new skill in the developer console. Under <b>Build</b>, select <b id="editorLocale"></b> in the language menu.</li>
+        <li>Open <b>Interaction Model → JSON Editor</b>. Upload <b id="modelFile"></b> to replace the starter model.</li>
+        <li>Click <b>Save Model</b>, then <b>Build Model</b>. Wait for a successful build before continuing.</li>
+      </ol>
+      <p class="note">Amazon uses the selected console language, not the filename. All five locales share the same English phrases. Amazon builds and real Echo behaviour are unverified for this preview. For another Echo language on the list, add that locale to the same skill and repeat the upload and build for it.</p>
     </section>
     <section hidden>
       <h1>Route Alexa requests</h1>
@@ -51,8 +80,18 @@
     </section>
     <section hidden>
       <h1>Link Home Assistant</h1>
-      <p>Under <b>Account Linking</b>, enable the authorization code grant. Use these values for a UK / European account.</p>
+      <p>In <b>Build → Account Linking</b>, enable account linking and select <b>Auth Code Grant</b>.</p>
+      <label>Amazon account region
+        <select id="region" required aria-describedby="regionHint">
+          <option value="">Choose your account region…</option>
+          <option value="https://pitangui.amazon.com/">North America (US, Canada)</option>
+          <option value="https://layla.amazon.com/">Europe (including UK) / India</option>
+          <option value="https://alexa.amazon.co.jp/">Far East (including Australia, Japan)</option>
+        </select>
+      </label>
+      <small id="regionHint">Use the region of the Amazon account linked to the Echo. It can differ from the device language. Copy the Client ID including the final slash.</small>
       <div id="oauth"></div>
+      <div id="client" aria-live="polite"></div>
       <p>Choose credentials in the request body, scope <b>intent</b>. Enter a newly generated client secret only in Amazon's console. Save the settings. The scope does not restrict the linked account's permissions.</p>
       <p><a href="https://www.home-assistant.io/integrations/alexa.intent/" target="_blank" rel="noopener noreferrer">Account linking help and other regions ↗</a></p>
     </section>
@@ -67,7 +106,6 @@
       </ol>
       <p class="note">Use a test question with no device actions. Verify the reply, then repeat with whispering enabled.</p>
     </section>
-    <p id="error" role="alert"></p>
     <footer><button id="back">← Back</button><button id="next" class="primary">Next →</button></footer>
   </article>
 </main>

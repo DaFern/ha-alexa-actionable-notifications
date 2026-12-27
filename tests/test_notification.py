@@ -21,6 +21,29 @@ WHISPER = '<amazon:effect name="whispered">'
 
 
 class Conversations(unittest.TestCase):
+    def test_english_locales(self):
+        for locale in ("en-AU", "en-CA", "en-IN", "en-GB", "en-US"):
+            with self.subTest(locale=locale):
+                d = Dialogue(locale)
+                prompt = d.open("Which beacon?", options=BEACONS, dialogue=RULES,
+                                read_options=False, whisper=True)
+                self.assertIn(WHISPER, prompt.output_speech.ssml)
+                retry = d.turn("Select", Selections="I'm not sure")
+                self.assertIn(WHISPER + RULES["reprompt"], retry.output_speech.ssml)
+                d.turn("AMAZON.YesIntent")
+                self.assertEqual([e["event_response"] for e in d.events], ["gold"])
+
+    def test_unsupported_locale_leaves_offer_unclaimed(self):
+        for locale in ("de-DE", "en", "en-ZZ", None):
+            with self.subTest(locale=locale):
+                d = Dialogue(locale)
+                self.assertTrue(d.open("Ready?").should_end_session)
+                self.assertFalse(d.attrs)
+                self.assertFalse(d.events)
+                d.locale = "en-CA"
+                retry = d.turn("OpenOffer", OfferToken=d.offer)
+                self.assertIn("Ready?", retry.output_speech.ssml)
+
     def test_dialogue(self):
         for saying, expected in [("ocean light", "blue"), ("sunlight", "gold"),
                                  ("AMAZON.YesIntent", "gold"), ("AMAZON.NoIntent", "blue")]:

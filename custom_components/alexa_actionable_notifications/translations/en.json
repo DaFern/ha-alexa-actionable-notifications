@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Connect your Alexa skill",
-        "description": "Enter the invocation name in your English (UK) interaction model, without the wake word.",
+        "description": "Enter the invocation name from the Alexa interaction model for your Echo’s language, without the wake word.",
         "data": {"skill_invocation_name": "Skill invocation name"}
       }
     },

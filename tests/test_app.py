@@ -65,7 +65,7 @@ class App(unittest.TestCase):
                         "sessionId": "s", "user": user, "attributes": {}},
             "context": {"System": {"application": {"applicationId": SKILL}, "user": user,
                                    "device": {"deviceId": "echo", "supportedInterfaces": {}}}},
-            "request": {"type": "IntentRequest", "locale": "en-GB", "requestId": "r",
+            "request": {"type": "IntentRequest", "locale": "en-US", "requestId": "r",
                         "timestamp": datetime.now(timezone.utc).isoformat(),
                         "intent": {"name": "OpenOffer", "slots": {}}},
         }
@@ -173,7 +173,10 @@ class App(unittest.TestCase):
                 self.assertEqual(status, 200)
                 if route == "/settings.json":
                     self.assertNotIn(b"private", raw)
-                    self.assertFalse(json.loads(raw)["configured"])
+                    settings = json.loads(raw)
+                    self.assertFalse(settings["configured"])
+                    self.assertEqual(set(settings["locales"]), {"en-GB", "en-US", "en-CA", "en-AU", "en-IN"})
+                    self.assertEqual(set(settings["options"]), {"skill_id", "ha_url", "invocation_name", "backend"})
                 if route == "/model.json":
                     self.assertIn("languageModel", json.loads(raw)["interactionModel"])
 

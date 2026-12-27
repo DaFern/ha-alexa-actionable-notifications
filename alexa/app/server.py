@@ -9,6 +9,7 @@ import threading
 
 from waitress import create_server
 
+from correlated import LOCALES
 from notification_skill import build_handler
 from verification import Verifier
 
@@ -92,7 +93,7 @@ def ingress_app(values, hostname, public_alive):
               for route, (path, mime) in ASSETS.items()}
     assets["/settings.json"] = (json.dumps({
         "options": values, "configured": configured(values),
-        "hostname": hostname, "path": PUBLIC_PATH,
+        "hostname": hostname, "path": PUBLIC_PATH, "locales": LOCALES,
     }).encode(), "application/json")
 
     def serve(env, start):

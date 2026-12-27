@@ -1,4 +1,4 @@
-# Set up the English (UK) skill on AWS Lambda
+# Set up the English skill on AWS Lambda
 
 For Home Assistant OS, see the [guided Home Assistant app setup](DOCS.md)
 instead. The app and Lambda use the same skill handlers and model.
@@ -11,11 +11,15 @@ self-hosted development skill. AWS charges may apply.
 ## 1. Create the skill
 
 In the [Alexa Developer Console](https://developer.amazon.com/alexa/console/ask),
-create a **Custom** skill in **English (UK)** and choose **Provision your own**
-backend. In **Build → Interaction Model → JSON Editor**, import
-[en-GB.json](interactionModels/custom/en-GB.json). If you change
-`invocationName`, use the same value in the integration. Save and build the
-model. Copy the skill ID for the next step.
+choose the Echo's language: English (Australia, Canada, India, UK or US).
+Choose **Other → Custom → Provision your own → Start from Scratch**.
+Review the settings and create the skill. In **Build**, select the same
+locale and open **Interaction Model → JSON Editor**. Import the
+[shared English model](interactionModels/custom/en-GB.json). The console
+locale determines the language, not the filename. If you change
+`invocationName`, use the same value in the integration. Save and build
+for each selected locale and verify on an Echo. Use the matching handler
+from this checkout; version 0.1.0 only accepts `en-GB`. Copy the skill ID.
 
 ## 2. Package and deploy
 
@@ -60,7 +64,10 @@ for regional settings. Configure:
 
 - Authorization URI: your `HA_URL` followed by `/auth/authorize`.
 - Access token URI: your `HA_URL` followed by `/auth/token`.
-- Client ID for Europe: `https://layla.amazon.com/` including the trailing slash.
+- Client ID by Amazon account region (independent of the Echo language):
+  North America `https://pitangui.amazon.com/`, Europe / India
+  `https://layla.amazon.com/`, Far East including Australia
+  `https://alexa.amazon.co.jp/`. Keep the trailing slash.
 - Use credentials in the request body and the `intent` scope. Complete the
   client secret field in the console as described in the linked instructions.
 

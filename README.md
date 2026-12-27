@@ -5,20 +5,23 @@ yes/no, number or duration question, or wait for a choice from a list you supply
 at runtime. Set `whisper: true` for a quiet conversation.
 
 This repository contains the **Home Assistant integration**, **Home Assistant
-app** and **English (UK) Alexa interaction model**. Host the skill on Home
+app** and **English Alexa interaction model**. Host the skill on Home
 Assistant OS, or use the same skill code on AWS Lambda. Each household creates
 its own development skill in the Alexa Developer Console.
 
-**Status: 0.1.0 preview.** The protocol, signed HTTP requests and Alexa SDK
-have offline tests. Supervisor installation, an Amazon model build and a real
-Echo exchange still need verification for this standalone release.
+**0.1.1 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
+tests. Verify the model build and an Echo conversation for your locale.
+Version 0.1.0 accepts UK English only. The five-locale guide and handler
+must be used together for other English locales.
 
 ## Install
 
 1. Start with Home Assistant Core 2026.12, the API version targeted here.
    Install and sign in to [Alexa Media Player](https://github.com/alandtse/alexa_media_player).
    Check that your Echo is an available `media_player` entity and accepts
-   `media_content_type: custom` commands. Use an English (UK) Echo.
+   `media_content_type: custom` commands. Match the Echo's language: English
+   (Australia, Canada, India, UK or US). Select the Amazon account region
+   separately when linking.
 2. Copy `custom_components/alexa_actionable_notifications` into your Home
    Assistant configuration's `custom_components/` directory. Restart Home
    Assistant, then open **Settings → Devices & services → Add integration →

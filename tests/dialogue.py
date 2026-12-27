@@ -16,7 +16,8 @@ EVENT = "cb0123456789abcdef"
 
 
 class Dialogue:
-    def __init__(self):
+    def __init__(self, locale="en-GB"):
+        self.locale = locale
         self.registry = OfferRegistry()
         self.attrs = {}
         self.events = []
@@ -28,11 +29,11 @@ class Dialogue:
 
     def turn(self, name, **values):
         if name == "timeout":
-            request = SessionEndedRequest(locale="en-GB",
+            request = SessionEndedRequest(locale=self.locale,
                 reason=SessionEndedReason.EXCEEDED_MAX_REPROMPTS)
         else:
             slots = {k: Slot(name=k, value=v) for k, v in values.items()}
-            request = IntentRequest(locale="en-GB", intent=Intent(name=name, slots=slots))
+            request = IntentRequest(locale=self.locale, intent=Intent(name=name, slots=slots))
         system = NS(application=NS(application_id="app"), user=NS(user_id="user"),
                     device=NS(device_id="echo"), person=None)
         hi = NS(request_envelope=NS(context=NS(system=system), request=request,

@@ -32,7 +32,7 @@ def invocation_name(value):
     # One global invocation name, not any per-device configuration.
     if (not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9 ]{1,59}", value)
             or "  " in value or value.endswith(" ")):
-        raise OfferError("Configure the verified en-GB skill invocation name")
+        raise OfferError("Configure the invocation name from your Alexa interaction model")
     return value
 
 
