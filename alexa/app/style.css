@@ -1,0 +1,33 @@
+:root { color-scheme: light dark; --ink: #182d42; --muted: #486278; --accent: #006f75; --paper: white; --bg: #eef5f6; --border: #cbdbdf; }
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #e3f0f8; --muted: #acc7d8; --accent: #65daca; --paper: #162533; --bg: #0d1924; --border: #314958; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--bg); font: 16px/1.55 system-ui,sans-serif; }
+main { margin: 0 auto; max-width: 760px; padding: clamp(12px,4vw,32px); }
+header, nav, footer, .mark { display: flex; align-items: center; }
+header { gap: 14px; margin: 12px 0 22px; }
+.mark { background: var(--accent); width: 48px; height: 48px; border-radius: 16px; justify-content: center; gap: 3px; flex: none; }
+i { background: var(--paper); width: 3px; height: 10px; border-radius: 5px; }
+i:nth-child(even) { height: 20px; }
+i:nth-child(3) { height: 30px; }
+#status, small, .note { color: var(--muted); font-size: .9rem; }
+nav { flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
+button, input, select { font: inherit; color: inherit; border: 1px solid var(--border); border-radius: 10px; background: var(--paper); padding: 10px 16px; }
+button { cursor: pointer; font-weight: 600; }
+button:hover { border-color: var(--accent); }
+nav button { flex: auto; font-size: .9rem; background: transparent; border-color: transparent; padding: 9px; }
+.primary, [aria-current="step"] { color: var(--paper); background: var(--accent); border-color: var(--accent); }
+article { background: var(--paper); border: 1px solid var(--border); border-radius: 20px; padding: clamp(16px,4vw,32px); }
+h1 { line-height: 1.15; letter-spacing: -.03em; margin: 0; font-size: clamp(1.5rem,4vw,2rem); }
+a { color: var(--accent); }
+label { display: block; margin-top: 16px; font-weight: 600; }
+input, select { display: block; width: 100%; margin-top: 4px; font-weight: 400; }
+.snippet, .note { background: var(--bg); border-radius: 12px; padding: 14px; margin: 16px 0; }
+.snippet button { float: right; font-size: .85rem; padding: 6px 12px; }
+pre { clear: both; overflow-wrap: anywhere; white-space: pre-wrap; margin: 8px 0 0; font-size: .9rem; padding-top: 6px; }
+li { margin-bottom: 12px; }
+ol { padding-left: 20px; }
+#error { font-weight: 600; color: var(--accent); }
+footer { gap: 8px; border-top: 1px solid var(--border); margin-top: 24px; padding-top: 18px; }
+#next { margin-left: auto; }

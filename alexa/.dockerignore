@@ -1,0 +1,15 @@
+**
+!app/
+!app/*.py
+!app/*.html
+!app/*.js
+!app/*.css
+!interactionModels/
+!interactionModels/custom/
+!interactionModels/custom/en-GB.json
+!lambda/
+!lambda/*.py
+!lambda/requirements.txt
+!requirements-app.txt
+**/__pycache__
+**/*.pyc

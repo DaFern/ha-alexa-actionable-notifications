@@ -1,4 +1,7 @@
-# Set up the English (UK) skill
+# Set up the English (UK) skill on AWS Lambda
+
+For Home Assistant OS, see the [guided Home Assistant app setup](DOCS.md)
+instead. The app and Lambda use the same skill handlers and model.
 
 Use the Amazon account associated with the Echo. You need an Amazon Developer
 account, AWS Lambda, and a Home Assistant HTTPS origin reachable from Lambda

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set up Alexa notifications</title>
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./setup.js"></script>
+</head>
+<body>
+<main>
+  <header><div class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+    <div><strong>Alexa Actionable Notifications</strong>
+      <div id="status" role="status">Loading app settings…</div></div>
+  </header>
+  <nav aria-label="Setup steps">
+    <button>1 · Skill</button><button>2 · Model</button><button>3 · Endpoint</button>
+    <button>4 · Link</button><button>5 · Test</button>
+  </nav>
+  <article hidden>
+    <section>
+      <h1>Create your skill</h1>
+      <p>In the <a href="https://developer.amazon.com/alexa/console/ask" target="_blank" rel="noopener noreferrer">Alexa Developer Console ↗</a>, choose <b>Create Skill</b> with English (UK), Custom, Provision your own and Start from Scratch. Copy the skill ID here.</p>
+      <p>Install <a href="https://github.com/DaFern/ha-alexa-actionable-notifications#install" target="_blank" rel="noopener noreferrer">the Home Assistant integration ↗</a> and Alexa Media Player first, or select an existing compatible integration below.</p>
+      <label>Alexa skill ID<input id="skill_id" autocomplete="off" placeholder="amzn1.ask.skill.…" required maxlength="145"></label>
+      <label>Public Home Assistant address<input id="ha_url" type="url" placeholder="https://ha.example.org" required></label>
+      <small>Use the HTTPS origin on port 443. Leave out paths, credentials and query strings.</small>
+      <label>Invocation name<input id="invocation_name" maxlength="60" required></label>
+      <small>Match the name configured in Home Assistant. Do not include “Alexa”.</small>
+      <label>Integration<select id="backend">
+        <option value="alexa_actionable_notifications">Alexa Actionable Notifications</option>
+        <option value="music_assistant_chapters">Music Assistant Chapters</option>
+        <option value="adventures">Adventures</option>
+      </select></label>
+      <p class="note">This guide prepares settings in your browser. Save them in the app's Configuration tab in step 5.</p>
+    </section>
+    <section hidden>
+      <h1>Build the English (UK) model</h1>
+      <p>Download your model for <b id="modelName"></b>. In the developer console, open <b>Build → Interaction Model → JSON Editor</b>. Upload this file, then save and build the model.</p>
+      <button class="primary" id="download">Download en-GB.json ↓</button>
+      <p>It includes numeric answers, durations, book titles, dynamic choices and follow-up questions. Home Assistant supplies the choices and whisper setting at runtime.</p>
+    </section>
+    <section hidden>
+      <h1>Route Alexa requests</h1>
+      <p>In your reverse proxy's existing HTTPS server for Home Assistant, add only this exact route. The upstream below assumes NGINX runs on the Supervisor app network.</p>
+      <div id="proxy"></div>
+      <p>For another proxy, map the app's port 8590 privately and substitute its reachable LAN address. The app must also be able to reach Home Assistant at the public address. Reload the proxy once the route validates.</p>
+      <p>In <b>Build → Endpoint → HTTPS</b>, set the default region URL and choose the matching trusted certificate type.</p>
+      <div id="endpoint"></div>
+      <p class="note">Port 8099 is the private setup guide. Never forward it to the internet.</p>
+    </section>
+    <section hidden>
+      <h1>Link Home Assistant</h1>
+      <p>Under <b>Account Linking</b>, enable the authorization code grant. Use these values for a UK / European account.</p>
+      <div id="oauth"></div>
+      <p>Choose credentials in the request body, scope <b>intent</b>. Enter a newly generated client secret only in Amazon's console. Save the settings. The scope does not restrict the linked account's permissions.</p>
+      <p><a href="https://www.home-assistant.io/integrations/alexa.intent/" target="_blank" rel="noopener noreferrer">Account linking help and other regions ↗</a></p>
+    </section>
+    <section hidden>
+      <h1>Save and try a question</h1>
+      <div id="config"></div>
+      <ol>
+        <li>Copy these settings. In <b>Settings → Apps → Alexa Actionable Notifications → Configuration</b>, choose <b>Edit in YAML</b>, paste them and save. Restart the app.</li>
+        <li>Reopen this guide and check for <b>App configured</b>. That confirms local settings only.</li>
+        <li>Enable development testing in the Alexa console. In the Alexa app, enable your development skill and link a Home Assistant administrator account.</li>
+        <li id="trial"></li>
+      </ol>
+      <p class="note">Use a test question with no device actions. Verify the reply, then repeat with whispering enabled.</p>
+    </section>
+    <p id="error" role="alert"></p>
+    <footer><button id="back">← Back</button><button id="next" class="primary">Next →</button></footer>
+  </article>
+</main>
+</body>
+</html>

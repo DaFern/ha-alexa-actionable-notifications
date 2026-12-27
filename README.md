@@ -4,13 +4,14 @@ Ask a question on an Echo and use the spoken answer in Home Assistant. Send a
 yes/no, number or duration question, or wait for a choice from a list you supply
 at runtime. Set `whisper: true` for a quiet conversation.
 
-This repository contains the **Home Assistant integration**, **AWS Lambda
-source**, and **English (UK) Alexa interaction model**. Each household deploys
-its own development skill. There is no shared hosted service.
+This repository contains the **Home Assistant integration**, **Home Assistant
+app** and **English (UK) Alexa interaction model**. Host the skill on Home
+Assistant OS, or use the same skill code on AWS Lambda. Each household creates
+its own development skill in the Alexa Developer Console.
 
-**Status: 0.1.0 preview.** The protocol and Alexa SDK have offline tests.
-Installation in Home Assistant, an Amazon model build and a real Echo exchange
-still need verification for this standalone release.
+**Status: 0.1.0 preview.** The protocol, signed HTTP requests and Alexa SDK
+have offline tests. Supervisor installation, an Amazon model build and a real
+Echo exchange still need verification for this standalone release.
 
 ## Install
 
@@ -23,8 +24,16 @@ still need verification for this standalone release.
    Assistant, then open **Settings → Devices & services → Add integration →
    Alexa Actionable Notifications**. Enter `notification helper`, or the
    invocation name you choose in the model.
-3. [Set up your Alexa skill and Lambda](alexa/README.md). Use a separate
-   invocation name for each backend. The standalone integration needs neither
+3. Choose **one** host for the skill:
+   - **[Home Assistant app](alexa/DOCS.md)** (amd64 or aarch64): add
+     `https://github.com/DaFern/ha-alexa-actionable-notifications` as an app
+     repository, install and start the app, then select **Open Web UI** for
+     guided setup. Requires a public HTTPS reverse proxy you can configure.
+   - **[AWS Lambda](alexa/README.md)**: use this if you cannot route a custom
+     HTTPS path to the app. Lambda still needs HTTPS access to Home Assistant.
+
+   Both hosts require Alexa account linking. The app hosts the skill; the
+   integration supplies the actions. The standalone integration needs neither
    Music Assistant nor Adventures.
 4. In **Developer Tools → Actions**, select **Alexa Actionable Notifications:
    Ask and wait for a choice**. Select the integration and the speaker. Use
@@ -147,10 +156,10 @@ device and session. No speaker mapping or shared helper is required. New
 offers on a speaker supersede earlier ones; a second simultaneous waiting
 call on that speaker returns `busy`. Restarting clears all offers.
 
-The actions require administrator privileges. Keep your Lambda private and
-restrict the Alexa trigger to your skill. Treat anyone near the Echo as a
+The actions require administrator privileges. Expose only the app's signed
+callback route or restrict the Lambda trigger to your skill. Treat anyone near the Echo as a
 possible respondent; spoken answers are not proof of identity. Amazon and
-your Lambda process the question and answer. Home Assistant events and traces
+your skill host process the question and answer. Home Assistant events and traces
 may include the spoken data and Alexa person ID. Keep them out of public logs.
 
 Whispering is off by default. The skill escapes user text and applies the
@@ -165,7 +174,7 @@ Use Python 3.13 in an isolated environment. From the repository root:
 
 ```sh
 python -m venv .venv
-.venv/bin/python -m pip install -r alexa/lambda/requirements.txt
+.venv/bin/python -m pip install -r alexa/requirements-app.txt
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
