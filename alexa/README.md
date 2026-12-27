@@ -50,11 +50,9 @@ Add an **Alexa Skills Kit** trigger with **Skill ID verification** enabled
 and the same skill ID. In the Alexa console choose **Endpoint → AWS Lambda
 ARN**, enter the ARN for your function, and save. Keep request logging off.
 
-For an existing installation still sending through Music Assistant Chapters
-or Adventures, set `HA_DOMAIN` to `music_assistant_chapters` or `adventures`
-respectively and keep that skill's invocation name. Each Lambda deployment
-talks to **one** backend. Deploy separately for different backends; the skill
-never retries against another domain. A v3 dialogue requires a v3 backend.
+For an existing installation, keep the skill's invocation name and `HA_DOMAIN`
+setting. Each Lambda deployment talks to **one** backend. The skill never
+retries against another domain. A v3 dialogue requires a v3 backend.
 
 ## 3. Link the account
 

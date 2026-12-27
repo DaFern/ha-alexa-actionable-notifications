@@ -31,7 +31,7 @@ registration and account linking. Use a private development skill.
    and account linking settings in the [Alexa Developer Console](https://developer.amazon.com/alexa/console/ask).
    Closing the guide discards unsaved edits. On local HTTP the browser may
    block automatic copying. If prompted, use Ctrl+C, ⌘C or the touch Copy menu.
-5. Review the four settings in step 5, then click **Save configuration & restart
+5. Review the settings in step 5, then click **Save configuration & restart
    app**. This interrupts active questions, not Home Assistant Core. Keep the
    guide open. It checks for a new app process with the same settings and
    a running listener before moving to step 6. If confirmation fails, inspect
@@ -49,7 +49,7 @@ registration and account linking. Use a private development skill.
    Check the review page against the guide, click **Create Skill** and wait
    for the initial build. The app provides the hosting.
 3. In **Skills → View Skill ID**, copy the new ID into the guide. Enter your
-   public Home Assistant address, spoken invocation name and sending integration.
+   public Home Assistant address and spoken invocation name.
 4. Download the JSON in step 2. In **Build**, select the matching locale,
    open **Interaction Model → JSON Editor**, upload, **Save Model**, then
    **Build Model**. Wait for success. Alexa uses the console locale, not the
@@ -64,7 +64,7 @@ registration and account linking. Use a private development skill.
 | `skill_id` | Exact `amzn1.ask.skill.…` ID from the Alexa Developer Console. |
 | `ha_url` | Home Assistant HTTPS origin, e.g. `https://ha.example.org`. No path or credentials. |
 | `invocation_name` | Must match the integration and built model. Default: `notification helper`. Rebuild the model if changed. |
-| `backend` | `alexa_actionable_notifications` by default. Select `music_assistant_chapters` or `adventures` if that integration sends your questions. |
+| `backend` | The guide uses `alexa_actionable_notifications` automatically on new installations and preserves the existing value on upgrades. |
 
 One app instance serves one skill and one backend. Keep the original invocation
 name when moving a compatible skill from Lambda. There is no fallback to another
@@ -121,17 +121,29 @@ locally, never submitted to the app and not needed again once saved in Amazon.
 Select **Auth Code Grant**, **Credentials in request body**, and scope `intent`.
 Leave Domain List and Default Access Token Expiration Time blank. Save.
 
+In step 6:
+
+1. In the Alexa Developer Console, open **Test** and set skill testing to
+   **Development**. In the Alexa mobile app, open **More → Skills & Games →
+   Your Skills → Dev**, choose **Alexa Actionable Notifications** and tap
+   **Enable to Use** (or **Settings → Link Account** if already enabled).
+2. Check the sign-in address, sign in to Home Assistant as an administrator
+   and wait for Alexa to confirm the link.
+3. Choose an Echo and tap **Send test**. Answer “tea” or “coffee” and check
+   the result in the guide. The browser remembers the Echo. To test a quieter
+   question, turn on **Whisper** and send another test.
+4. Review the connection checks. They refresh after each test and show the
+   first signed request, question claim and delivered answer since startup.
+   A green check can reflect an earlier test. Use the result above the checks
+   for the latest answer.
+
+### Troubleshooting
+
 - **App configured** confirms only local settings. An unsigned JSON POST
   containing `{}` should return **400**. A **502** usually means the proxy
   cannot reach the app. A normal browser GET is not a valid skill request.
-- Enable **Development** testing, then enable and link the skill in the Alexa
-  mobile app. Start a [test question](https://github.com/DaFern/ha-alexa-actionable-notifications#try-a-question)
-  from Home Assistant. Opening the skill by voice alone has no pending question.
-  Check the answer, then repeat with `whisper: true`. Click **Refresh checks**
-  in step 6. Indicators record a verified signed request, an authenticated
-  question claim and a delivered answer since app startup. These are historical
-  milestones, not continuous health checks. Only flags are kept for the guide,
-  and they reset on restart.
+- If the picker is unavailable, open **Try a question manually in Developer
+  Tools** in step 6. Opening the skill by voice alone has no pending question.
 - If no question plays, check the invocation name, locale, model build, skill
   ID, clock and account link. If the question is unavailable, also check the
   backend and the app's ability to reach `ha_url`.

@@ -38,9 +38,9 @@ must be used together for other English locales.
      HTTPS path to the app. Lambda still needs HTTPS access to Home Assistant.
 
    Both hosts require Alexa account linking. The app hosts the skill; the
-   integration supplies the actions. The standalone integration needs neither
-   Music Assistant nor Adventures.
-4. In **Developer Tools → Actions**, select **Alexa Actionable Notifications:
+   integration supplies the actions. In the app, follow step 6 to enable
+   the skill, link your account, choose an Echo and tap **Send test**.
+4. For the script examples below, in **Developer Tools → Actions**, select **Alexa Actionable Notifications:
    Ask and wait for a choice**. Select the integration and the speaker. Use
    YAML mode to copy the generated `config_entry_id` and `alexa_device`
    into the examples. Replace both example values throughout.
@@ -84,7 +84,7 @@ defaults to 35 seconds (1–90). Check `status` first: only `answered` includes
 
 ### Ask a follow-up in the same turn
 
-This uses the v3 dialogue rules from Adventures. The question and custom
+This uses the v3 dialogue rules. The question and custom
 clarification replace the spoken menu and selection acknowledgement. The
 caller decides what to do next.
 

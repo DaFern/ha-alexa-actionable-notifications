@@ -79,9 +79,10 @@ function prepare() {
     skill_id: el("skill_id").value.trim(),
     ha_url: el("ha_url").value.trim().toLowerCase().replace(/\/+$/, ""),
     invocation_name: el("invocation_name").value.trim().toLowerCase(),
-    backend: el("backend").value,
+    // New installs use the app default. Preserve the backend on existing installs.
+    backend: app.options.backend,
   };
-  const {skill_id, ha_url, invocation_name, backend} = options;
+  const {skill_id, ha_url, invocation_name} = options;
   if (!/^amzn1\.ask\.skill\.[a-zA-Z0-9-]{1,128}$/.test(skill_id))
     return ["skill_id", "Paste the skill ID from the Alexa Developer Console."];
   if (!/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?::443)?$/.test(ha_url))
@@ -105,7 +106,6 @@ function prepare() {
   el("reviewId").textContent = skill_id;
   el("reviewUrl").textContent = ha_url;
   el("reviewName").textContent = invocation_name;
-  el("reviewBackend").textContent = el("backend").selectedOptions[0].textContent;
   draft = options;
 }
 
@@ -329,7 +329,7 @@ async function saveAndReconnect(progress) {
 
 async function start() {
   [app, model] = await Promise.all([load("./settings.json"), load("./model.json")]);
-  for (const [key, value] of Object.entries(app.options)) el(key).value = value;
+  for (const key of ["skill_id", "ha_url", "invocation_name"]) el(key).value = app.options[key];
   for (const [code, label] of Object.entries(app.locales))
     el("locale").add(new Option(`${label} · ${code}`, code));
   el("locale").onchange = showLocale;

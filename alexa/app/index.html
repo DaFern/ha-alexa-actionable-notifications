@@ -58,13 +58,8 @@
       <small>Enter only the public address, e.g. https://ha.example.org. Leave out /lovelace, the app path and local port 8123. The guide adds /alexa-notifications in step 3.</small>
       <label>Invocation name<input id="invocation_name" maxlength="60" required></label>
       <small>This is the spoken name, for example “notification helper”. Leave out “Alexa”. Use the same words in your Home Assistant integration and every language model.</small>
-      <label>Integration<select id="backend">
-        <option value="alexa_actionable_notifications">Alexa Actionable Notifications</option>
-        <option value="music_assistant_chapters">Music Assistant Chapters</option>
-        <option value="adventures">Adventures</option>
-      </select></label>
-      <small>For a new setup, <a href="https://github.com/DaFern/ha-alexa-actionable-notifications#install" target="_blank" rel="noopener noreferrer">install Alexa Actionable Notifications and Alexa Media Player ↗</a>. Choose Music Assistant Chapters or Adventures only if that integration already sends your questions. One app serves one integration.</small>
-      <p class="note">Already have a working skill? Keep it enabled while you test the new one. Use the new skill’s ID here. Step 5 saves these four fields to this app.</p>
+      <p>For a new setup, <a href="https://github.com/DaFern/ha-alexa-actionable-notifications#install" target="_blank" rel="noopener noreferrer">install Alexa Actionable Notifications and Alexa Media Player ↗</a>.</p>
+      <p class="note">Already have a working skill? Keep it enabled while you test the new one. Use the new skill’s ID here. You’ll review and save these settings in step 5.</p>
     </section>
     <section hidden>
       <h1>Build the <span id="modelLocale"></span> model</h1>
@@ -141,7 +136,6 @@
         <dt>Skill ID</dt><dd id="reviewId"></dd>
         <dt>Home Assistant</dt><dd id="reviewUrl"></dd>
         <dt>Invocation name</dt><dd id="reviewName"></dd>
-        <dt>Integration</dt><dd id="reviewBackend"></dd>
       </dl>
       <p>Saving restarts only the notifications app. Active questions may be interrupted. Keep this page open while the app reconnects.</p>
       <button class="primary" id="apply">Save configuration &amp; restart app</button>
@@ -154,8 +148,16 @@
     </section>
     <section hidden>
       <h1>Link and test your Echo</h1>
+      <h2>Enable your development skill</h2>
+      <ol>
+        <li>In the Alexa Developer Console, open <b>Test</b>. Set skill testing to <b>Development</b>.</li>
+        <li>On your phone, open <b>Alexa → More → Skills &amp; Games → Your Skills → Dev</b>. Choose <b>Alexa Actionable Notifications</b> and tap <b>Enable to Use</b>. If it’s already enabled, tap <b>Settings → Link Account</b>.</li>
+      </ol>
+      <h2>Link your Home Assistant account</h2>
+      <p>Check the sign-in address, then sign in to Home Assistant as an administrator. Only link a skill you control: it receives that account’s permissions. Wait for Alexa to confirm the link.</p>
+      <h2>Test your Echo</h2>
       <div id="trial" hidden>
-        <p>Once you’ve linked your account, send <b>“Tea or coffee?”</b> to one Echo. Say either answer and check the result here.</p>
+        <p>Choose an Echo and tap <b>Send test</b>. When Alexa asks <b>“Tea or coffee?”</b>, say either answer and check the result here.</p>
         <label>Echo
           <select id="echo" disabled><option value="">Finding speakers…</option></select>
         </label>
@@ -166,7 +168,7 @@
         <p id="testResult" role="status" aria-live="polite"></p>
         <p id="speakerStatus" role="status"></p>
       </div>
-      <p id="otherTrial" hidden>Send a harmless question from the selected integration, check the response there, then repeat with whispering enabled.</p>
+      <p id="otherTrial" hidden>Send a test question from your existing integration, check the response there, then repeat with whispering enabled.</p>
       <h2>Connection checks since app startup</h2>
       <dl class="review" id="checks" aria-live="polite">
         <dt>App listeners</dt><dd id="running"></dd>
@@ -178,12 +180,12 @@
       <p id="freshness" role="status"></p>
       <button id="refresh">Refresh checks</button>
       <p class="note">Checks stay green after the first success, even if a later test fails. A signed Alexa request verifies the endpoint. Linking is confirmed when Home Assistant releases a question to the skill. A delivered answer confirms the conversation.</p>
-      <h2>Enable your development skill</h2>
-      <ol>
-        <li>In the Alexa Developer Console, open <b>Test</b>. Set skill testing to <b>Development</b>.</li>
-        <li>On your phone, open <b>Alexa → More → Skills &amp; Games → Your Skills → Dev</b>. Choose your new <b>Alexa Actionable Notifications</b> skill. Tap <b>Enable to Use</b> or <b>Settings → Link Account</b> if already enabled.</li>
-        <li>Check the sign-in address, then sign in to Home Assistant as an administrator. Only link to a backend you control: the skill receives that account’s permissions. Wait for Alexa’s linking confirmation.</li>
-      </ol>
+      <details>
+        <summary>Still waiting for a check?</summary>
+        <p><b>No signed request:</b> check the Echo language, build result, invocation name, Skill ID, HTTPS route and certificate. Opening the endpoint in a browser isn’t a valid test.</p>
+        <p><b>No question claimed:</b> check the linked account and whether the app can reach the public Home Assistant address. Start a fresh question.</p>
+        <p><b>No answer:</b> reply before the question times out. A cancellation or silence doesn’t count.</p>
+      </details>
       <details id="manualTrial" hidden>
         <summary>Try a question manually in Developer Tools</summary>
         <p>Start in Home Assistant. Simply opening the skill by voice won’t create a question.</p>
@@ -193,12 +195,6 @@
         </ol>
         <div id="choices"></div>
         <p>Leave whispering off and click <b>Perform action</b>. Answer <b>coffee</b>. Look for <code>status: answered</code> and <code>option_id: coffee</code> in the response. Repeat with <b>Whisper</b> enabled and listen for a quieter question.</p>
-      </details>
-      <details>
-        <summary>Still waiting for a check?</summary>
-        <p><b>No signed request:</b> check the Echo language, build result, invocation name, Skill ID, HTTPS route and certificate. Opening the endpoint in a browser isn’t a valid test.</p>
-        <p><b>No question claimed:</b> check the linked account, selected integration and whether the app can reach the public Home Assistant address. Start a fresh question.</p>
-        <p><b>No answer:</b> reply before the question times out. A cancellation or silence doesn’t count.</p>
       </details>
     </section>
     <footer><button id="back">← Back</button><button id="next" class="primary">Next →</button></footer>
