@@ -173,7 +173,7 @@ def notification_voice(handle):
 
         before = quiet()
         result = handle(self, handler_input, *args, **kwargs)
-        if before or quiet():
+        if quiet() or (KEY not in attrs and before):
             for part in (result, result.reprompt):
                 speech = getattr(part, "output_speech", None)
                 xml = getattr(speech, "ssml", None)
@@ -197,6 +197,56 @@ def voice_settings(acquired, packet):
     if "whisper" in acquired:
         return acquired["whisper"] is True
     return "whisper" in packet["event"].split("_")
+
+
+def confirmed_turn(hi, client, state, name, ended):
+    """Stay in one ASK session. HA holds the candidate and rechecks quiet mode."""
+    packet = state["packet"]
+    builder = hi.response_builder
+
+    def stop(status):
+        client.post_ha_event("ResponseNone", "ResponseNone", event_status=status)
+        return terminal(hi, "Okay, stopping.")
+
+    if ended:
+        return stop("timeout" if hi.request_envelope.request.reason
+                    == SessionEndedReason.EXCEEDED_MAX_REPROMPTS else "session_ended")
+    if name in ("AMAZON.CancelIntent", "AMAZON.StopIntent"):
+        return stop("cancelled")
+    if state.get("confirming") is True:
+        if name not in ("AMAZON.YesIntent", "AMAZON.NoIntent"):
+            return stop("invalid_answer")
+        kind = "ResponseYes" if name == "AMAZON.YesIntent" else "ResponseNo"
+        return terminal(hi, client.post_ha_event(kind, kind))
+
+    if "options" in packet:
+        option = spoken_choices.selected(hi, packet["options"]) if name == "Select" else None
+        value, kind = option["id"] if option else None, "ResponseChoice"
+    else:
+        value = utils.get_slot_value(hi, "Numbers") if name == "Number" else None
+        if not (isinstance(value, str) and re.fullmatch(r"[0-9]{1,4}(?:\.[0-9])?", value)
+                and float(value) > 0):
+            value = None
+        kind = "ResponseNumeric"
+    if value is None:
+        if name in ("AMAZON.NoIntent", "AMAZON.YesIntent") or state.get("retried"):
+            return stop("invalid_answer")
+        state["retried"] = True
+        prompt = escape(packet["text"])
+        return builder.speak(prompt).ask(prompt).response
+
+    result = client.call("reply_actionable_offer", dict(
+        offer_id=state["offer_id"], **identity(hi), status="proposed",
+        response_type=kind, response=value,
+    ))
+    remaining = result.get("expires_in")
+    if (result.get("status") != "confirming" or type(result.get("whisper")) is not bool
+            or not isinstance(result.get("text"), str) or not result["text"].strip()
+            or type(remaining) not in (int, float) or not 0 < remaining <= 90):
+        return terminal(hi)
+    state.update(confirming=True, whisper=result["whisper"], expires=time.time() + remaining)
+    prompt = escape(result["text"])
+    return builder.speak(prompt).ask(prompt).add_directive(choices.clear_directive()).response
 
 
 class RequestHandler(AbstractRequestHandler):
@@ -233,6 +283,14 @@ class RequestHandler(AbstractRequestHandler):
             attrs[KEY] = dict(offer_id=token, identity=identity(hi), terminal=False,
                               whisper=voice_settings(acquired, packet),
                               expires=time.time() + remaining, packet=packet)
+            if packet.get("v") == 4:
+                if "options" in packet:
+                    response = spoken_choices.launch(hi, dict(packet, v=2), attrs[KEY]["expires"])
+                    # Only reuse the dynamic entities; v4 owns all follow-up turns.
+                    attrs.pop(spoken_choices.KEY, None)
+                    return response
+                prompt = escape(packet["text"])
+                return hi.response_builder.speak(prompt).ask(prompt).add_directive(choices.clear_directive()).response
             if type(packet.get("v")) is int and packet["v"] in (2, 3):
                 return spoken_choices.launch(hi, packet, attrs[KEY]["expires"])
             if "v" in packet or "choices" in packet:
@@ -255,6 +313,10 @@ class RequestHandler(AbstractRequestHandler):
                 or type(state.get("expires")) not in (int, float)):
             return terminal(hi)
         ended = utils.is_request_type("SessionEndedRequest")(hi)
+        if state.get("packet", {}).get("v") == 4:
+            if time.time() >= state["expires"]:
+                return terminal(hi)
+            return confirmed_turn(hi, self.factory(hi), state, name, ended)
         if spoken_choices.KEY in attrs:
             return spoken_choices.handle(hi, self.factory)
         if choices.SESSION_KEY in attrs:

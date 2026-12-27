@@ -11,7 +11,7 @@ from homeassistant.core import SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, service
 
-from .bridge.actionable_offers import PRIVATE_PUBLISHED, OfferError
+from .bridge.actionable_offers import PRIVATE_PUBLISHED, Confirmation, OfferError
 from .const import DOMAIN
 from .services_transport import async_send_offer, registry
 from .bridge.spoken_choice_contract import ChoiceError, make_packet, match_event
@@ -44,12 +44,14 @@ def async_setup_spoken_services(hass):
         entry = service.async_get_config_entry(hass, DOMAIN, call.data[ATTR_CONFIG_ENTRY_ID])
         target = call.data["alexa_device"]
         event_id = "cb" + secrets.token_hex(8)
-        try:
-            packet = make_packet(call.data["text"], event_id, call.data["options"],
-                                 read_options=call.data["read_options"],
-                                 dialogue=call.data.get("dialogue"))
-        except ChoiceError as err:
-            raise ServiceValidationError(str(err)) from None
+        confirmed = call.service == "ask_confirmed_answer"
+        if not confirmed:
+            try:
+                packet = make_packet(call.data["text"], event_id, call.data["options"],
+                                     read_options=call.data["read_options"],
+                                     dialogue=call.data.get("dialogue"))
+            except ChoiceError as err:
+                raise ServiceValidationError(str(err)) from None
         pending = hass.data.setdefault(PENDING, {})
         key = (entry.entry_id, target)
         # No await before this check/insert: parallel speakers work, same key is busy.
@@ -83,18 +85,37 @@ def async_setup_spoken_services(hass):
                 if state is None or state.state in {"unknown", "unavailable"}:
                     cancel("speaker_unavailable")
 
+        def quiet():
+            return call.data["whisper"] or any(
+                hass.states.is_state(entity, "on") for entity in call.data.get("quiet_entities", ())
+            )
+
+        def deliver(result):
+            if not future.done():
+                future.set_result(result)
+
+        seconds = call.data["timeout"]
+        timer = asyncio.timeout(seconds)
+
+        def restart_timer():
+            if future.done() or timer.expired():
+                raise OfferError("Question expired")
+            timer.reschedule(asyncio.get_running_loop().time() + seconds)
+
+        flow = Confirmation(call.data["confirmation"], quiet, restart_timer, deliver) if confirmed else None
         unsubs = []
         try:
-            unsubs.append(hass.bus.async_listen("alexa_actionable_notification", on_answer))
+            if not confirmed:
+                unsubs.append(hass.bus.async_listen("alexa_actionable_notification", on_answer))
             unsubs.append(hass.bus.async_listen(PRIVATE_PUBLISHED, on_offer))
             unsubs.append(hass.bus.async_listen("state_changed", on_state))
-            async with asyncio.timeout(call.data["timeout"]):
+            async with timer:
                 await async_send_offer(
-                    hass, entry, text=packet["text"], event_id=event_id,
-                    alexa_device=target, options=packet["options"],
-                    read_options=packet.get("read_options", True),
-                    dialogue=packet.get("dialogue"), whisper=call.data["whisper"],
-                    ttl=call.data["timeout"] + 10, context=call.context,
+                    hass, entry, text=call.data["text"], event_id=event_id,
+                    alexa_device=target, options=call.data.get("options"),
+                    read_options=call.data.get("read_options", False),
+                    dialogue=call.data.get("dialogue"), whisper=quiet(), confirmation=flow,
+                    ttl=seconds if confirmed else seconds + 10, context=call.context,
                     on_publish=lambda token: owned.update(offer_id=token),
                 )
                 return await future
@@ -115,18 +136,33 @@ def async_setup_spoken_services(hass):
                 future.cancel()
             pending.pop(key, None)
 
+    common = {
+        probatio.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
+        probatio.Required("alexa_device"): cv.entity_id,
+        probatio.Required("text"): cv.string,
+        probatio.Optional("whisper", default=False): cv.boolean,
+    }
+    options = [{
+        probatio.Required("id"): cv.string,
+        probatio.Required("label"): cv.string,
+        probatio.Optional("synonyms"): [cv.string],
+    }]
+    service.async_register_admin_service(
+        hass, DOMAIN, "ask_confirmed_answer", ask,
+        schema=probatio.Schema({
+            **common,
+            probatio.Required("confirmation"): cv.string,
+            probatio.Optional("options"): options,
+            probatio.Optional("quiet_entities"): [cv.entity_id],
+            probatio.Optional("timeout", default=45): finite_timeout,
+        }),
+        supports_response=SupportsResponse.ONLY,
+    )
     service.async_register_admin_service(
         hass, DOMAIN, "ask_spoken_choice", ask,
         schema=probatio.Schema({
-            probatio.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
-            probatio.Required("alexa_device"): cv.entity_id,
-            probatio.Required("text"): cv.string,
-            probatio.Required("options"): [{
-                probatio.Required("id"): cv.string,
-                probatio.Required("label"): cv.string,
-                probatio.Optional("synonyms"): [cv.string],
-            }],
-            probatio.Optional("whisper", default=False): cv.boolean,
+            **common,
+            probatio.Required("options"): options,
             probatio.Optional("read_options", default=True): cv.boolean,
             probatio.Optional("dialogue"): dict,
             probatio.Optional("timeout", default=35): finite_timeout,

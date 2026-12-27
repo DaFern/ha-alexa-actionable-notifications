@@ -9,7 +9,7 @@ app** and **English Alexa interaction model**. Host the skill on Home
 Assistant OS, or use the same skill code on AWS Lambda. Each household creates
 its own development skill in the Alexa Developer Console.
 
-**App 0.1.2 preview · Integration 0.1.1:** The protocol, signed HTTP requests and Alexa SDK have offline
+**App and integration 0.1.3 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
 tests. Verify the model build and an Echo conversation for your locale.
 Version 0.1.0 accepts UK English only. The five-locale guide and handler
 must be used together for other English locales.
@@ -152,12 +152,46 @@ of `cb` and 16 lowercase hexadecimal digits. For general choices use
 the result. Its underlying event uses `ResponseChoice`, the option ID and
 `event_status: selected`; v3 also includes the speaker in `target`.
 
+## Ask and confirm in one conversation
+
+Update the app (or redeploy the Lambda code) and install integration 0.1.3,
+then restart Home Assistant. The English model is unchanged. Use the standalone
+backend for `ask_confirmed_answer`:
+
+```yaml
+sequence:
+  - action: alexa_actionable_notifications.ask_confirmed_answer
+    data:
+      config_entry_id: "YOUR_ENTRY_ID"
+      alexa_device: media_player.kitchen_echo
+      text: "How many minutes?"
+      confirmation: "You said {answer} minutes. Is that correct?"
+      timeout: 45
+    response_variable: reply
+  - condition: template
+    value_template: "{{ reply.get('status') == 'confirmed' }}"
+```
+
+Use `{answer}` exactly once. The default input is a positive number with up
+to four integer digits and one decimal place; `reply.number` is a decimal
+string. For a choice, name the choices in `text` and pass `options` as for
+`ask_spoken_choice`. Alexa reads back the label and returns `reply.option_id`.
+Only an explicit Yes intent after the read-back yields `confirmed`. A “no”
+returns `declined`. All other outcomes, including timeout, cancellation and
+busy, also omit the value. Use the action result to decide whether to save.
+
+The first deadline includes launch. A valid candidate starts a fresh deadline
+(1–90 seconds per turn, default 45); Alexa may stop listening sooner. Set
+`whisper: true` or pass `quiet_entities` as a list of entity IDs. Home Assistant
+checks whether any is on at launch and again before the read-back.
+
 ## How it works
 
 Home Assistant asks Alexa Media Player to open a short-lived offer by its
 random 32-digit identifier. The skill claims it using the linked account
 and sends one reply bound to that account and the Alexa application, user,
-device and session. No speaker mapping or shared helper is required. New
+device and session. For a confirmed answer the skill first submits a candidate
+on this binding; only the final response completes the offer. No speaker mapping or shared helper is required. New
 offers on a speaker supersede earlier ones; a second simultaneous waiting
 call on that speaker returns `busy`. Restarting clears all offers.
 

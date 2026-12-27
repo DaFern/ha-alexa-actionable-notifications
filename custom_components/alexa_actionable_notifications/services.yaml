@@ -72,6 +72,45 @@ ask_spoken_choice:
           min: 1
           max: 90
           unit_of_measurement: "s"
+ask_confirmed_answer:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: alexa_actionable_notifications
+    alexa_device:
+      required: true
+      selector:
+        entity:
+          integration: alexa_media
+          domain: media_player
+    text:
+      required: true
+      selector:
+        text:
+    confirmation:
+      required: true
+      selector:
+        text:
+    options:
+      selector:
+        object:
+    whisper:
+      default: false
+      selector:
+        boolean:
+    quiet_entities:
+      selector:
+        entity:
+          multiple: true
+    timeout:
+      default: 45
+      selector:
+        number:
+          min: 1
+          max: 90
+          unit_of_measurement: "s"
 claim_actionable_offer:
   name: "Claim one offer (skill only)"
   description: "Bind a pending offer to one authenticated Alexa session."

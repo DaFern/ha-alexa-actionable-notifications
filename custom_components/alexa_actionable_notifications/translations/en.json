@@ -25,6 +25,20 @@
         "choices": {"name": "Legacy book titles", "description": "One to five titles. Requires an event ID of cb followed by 16 lowercase hexadecimal digits."}
       }
     },
+    "ask_confirmed_answer": {
+      "name": "Ask and confirm an answer",
+      "description": "Read the answer back in the same Echo session. Only yes returns the value.",
+      "fields": {
+        "config_entry_id": {"name": "Notification integration", "description": "Choose the configured skill."},
+        "alexa_device": {"name": "Echo", "description": "Speaker for both questions."},
+        "text": {"name": "Question", "description": "Ask for a positive number or name the available options."},
+        "confirmation": {"name": "Read-back", "description": "Include {answer} once and ask a yes or no question."},
+        "options": {"name": "Options", "description": "One to five objects with id, label and optional synonyms. Omit for a number."},
+        "whisper": {"name": "Always whisper", "description": "Whisper throughout the conversation."},
+        "quiet_entities": {"name": "Quiet hours", "description": "Whisper if any selected entity is on. Checked again before read-back."},
+        "timeout": {"name": "Timeout per turn", "description": "Maximum seconds per answer, including launch on the first turn."}
+      }
+    },
     "ask_spoken_choice": {
       "name": "Ask and wait for a choice",
       "description": "Return the selected option or a non-answer status to the calling script.",

@@ -1,5 +1,6 @@
 """Bounded in-memory offers. All mutations are synchronous on HA's event loop."""
 
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 import json
@@ -8,7 +9,7 @@ import re
 import secrets
 import time
 
-from .spoken_choice_contract import ChoiceError, make_packet as choice_packet, normalize
+from .spoken_choice_contract import ChoiceError, make_packet as choice_packet, normalize, plain
 
 ID_PATTERN = re.compile(r"[1-9][0-9]{31}\Z")
 CB_PATTERN = re.compile(r"cb[0-9a-f]{16}\Z")
@@ -63,6 +64,15 @@ def make_packet(text, event_id, choices=None, *, options=None, read_options=True
 
 
 @dataclass
+class Confirmation:
+    """Local-only continuation. Never send callbacks or HA entity IDs to Alexa."""
+    prompt: str
+    quiet: Callable[[], bool]
+    restart_timer: Callable[[], None]
+    deliver: Callable[[dict], None]
+
+
+@dataclass
 class Offer:
     entry_id: str
     target: str
@@ -72,6 +82,9 @@ class Offer:
     phase: str = "pending"
     binding: tuple | None = None
     owner: str | None = None
+    confirmation: Confirmation | None = None
+    proposal: dict | None = None
+    turn_seconds: float = 0
 
 
 class OfferRegistry:
@@ -88,13 +101,19 @@ class OfferRegistry:
         return now
 
     def publish(self, entry_id, target, text, event_id, choices=None, ttl=90, *,
-                options=None, read_options=True, dialogue=None, whisper=False):
+                options=None, read_options=True, dialogue=None, whisper=False, confirmation=None):
         if self.closed:
             raise OfferError("Notification transport is stopping")
         if type(whisper) is not bool:
             raise OfferError("Whisper must be a boolean")
         packet = make_packet(text, event_id, choices, options=options,
                              read_options=read_options, dialogue=dialogue)
+        if confirmation is not None:
+            if (choices is not None or dialogue is not None or not plain(text, 1000)
+                    or not plain(confirmation.prompt, 1000)
+                    or confirmation.prompt.count("{answer}") != 1):
+                raise OfferError("Use plain text and one {answer} in the read-back")
+            packet["v"] = 4
         if (not bounded_string(entry_id) or not bounded_string(target, 255)
                 or not target.startswith("media_player.")
                 or isinstance(ttl, bool) or not isinstance(ttl, (int, float))
@@ -116,7 +135,8 @@ class OfferRegistry:
         for previous in self.offers.values():
             if previous.target == target and previous.phase in ("pending", "claimed"):
                 previous.phase = "revoked"
-        self.offers[token] = Offer(entry_id, target, packet, now + ttl, whisper=whisper)
+        self.offers[token] = Offer(entry_id, target, packet, now + ttl, whisper=whisper,
+                                   confirmation=confirmation, turn_seconds=ttl)
         return token
 
     def _get(self, token, phase):
@@ -146,6 +166,35 @@ class OfferRegistry:
             "expires_in": max(0, offer.expires - self.clock()),
         }
 
+    def propose(self, token, *, owner, application, user, device, session,
+                response_type, response):
+        """Accept one candidate from the claimed session, never a final answer."""
+        binding = self._identity(owner, application, user, device, session)
+        offer = self._get(token, "claimed")
+        flow = offer.confirmation
+        if (offer.owner != owner or offer.binding != binding or flow is None
+                or offer.proposal is not None or not isinstance(response, str)):
+            raise OfferError("Proposal unavailable")
+        if "options" in offer.packet:
+            labels = {o["id"]: o["label"] for o in offer.packet["options"]}
+            if response_type != "ResponseChoice" or response not in labels:
+                raise OfferError("Invalid choice")
+            display = labels[response]
+            proposal = {"option_id": response}
+        else:
+            if (response_type != "ResponseNumeric"
+                    or not re.fullmatch(r"[0-9]{1,4}(?:\.[0-9])?", response)
+                    or float(response) <= 0):
+                raise OfferError("Invalid number")
+            display = format(float(response), "g")
+            proposal = {"number": display}
+        whisper = flow.quiet()
+        flow.restart_timer()
+        offer.proposal = proposal
+        offer.expires = self.clock() + offer.turn_seconds
+        return {"status": "confirming", "text": flow.prompt.replace("{answer}", display),
+                "whisper": whisper, "expires_in": offer.turn_seconds}
+
     def complete(self, token, *, owner, application, user, device, session,
                  response_type, response, status=None, person=None, emit=True):
         binding = self._identity(owner, application, user, device, session)
@@ -154,6 +203,22 @@ class OfferRegistry:
             raise OfferError("Reply does not match claimed session")
         if type(emit) is not bool:
             raise OfferError("Invalid reply")
+        if offer.confirmation is not None:
+            if not emit or response != response_type:
+                raise OfferError("Invalid confirmation")
+            if response_type == "ResponseNone" and status in (
+                    "cancelled", "timeout", "session_ended", "invalid_answer"):
+                result = {"status": status}
+            elif offer.proposal is not None and status is None and response_type == "ResponseYes":
+                result = {"status": "confirmed", **offer.proposal}
+            elif offer.proposal is not None and status is None and response_type == "ResponseNo":
+                result = {"status": "declined"}
+            else:
+                raise OfferError("Confirmation unavailable")
+            offer.phase = "completed"
+            offer.confirmation.deliver(result)
+            return {"event_id": offer.packet["event"], "event_response_type": response_type,
+                    "event_response": response, "event_status": result["status"]}
         generic = offer.packet.get("v") in (2, 3)
         if generic:
             if response_type == "ResponseChoice":
@@ -210,6 +275,10 @@ class OfferRegistry:
 
     def revoke(self, token):
         offer = self.offers.get(token)
+        if offer is not None and offer.confirmation is not None:
+            # Release the caller's future and timer immediately on exit.
+            del self.offers[token]
+            return
         if offer is not None and offer.phase in ("pending", "claimed"):
             offer.phase = "revoked"
 

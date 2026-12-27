@@ -50,6 +50,11 @@ class Dialogue:
                 response=response, response_type=response_type, status=event_status))
             return "Okay"
 
+        def propose(action, body):
+            assert action == "reply_actionable_offer"
+            assert body.pop("status") == "proposed"
+            return self.registry.propose(body.pop("offer_id"), owner="owner", **body)
+
         client = NS(claim=lambda token: self.registry.claim(token, request="request", **binding),
-                    post_ha_event=post)
+                    post_ha_event=post, call=propose)
         return correlated.RequestHandler(lambda _: client).handle(hi)
