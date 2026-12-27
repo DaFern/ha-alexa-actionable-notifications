@@ -32,7 +32,12 @@ h2 { font-size: 1.15rem; margin: 24px 0 8px; }
 details { margin: 18px 0; border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
 summary { font-weight: 600; color: var(--accent); cursor: pointer; }
 details > :last-child { margin-bottom: 0; }
-#progress:empty, #freshness:empty { display: none; }
+#progress:empty, #freshness:empty, #speakerStatus:empty, #testResult:empty { display: none; }
+.test-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+.test-actions label { display: flex; align-items: center; gap: 8px; margin: 0; min-height: 44px; cursor: pointer; }
+#whisper { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+#testResult { font-weight: 600; }
+#speakerStatus { color: var(--muted); font-size: .9rem; }
 .snippet small:not(:empty) { display: block; margin-top: 10px; }
 @media (max-width: 420px) {
   .review { grid-template-columns: 1fr; gap: 0; }

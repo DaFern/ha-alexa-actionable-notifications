@@ -282,7 +282,101 @@ class Wizard(unittest.TestCase):
         self.timer.assert_not_called()
 
 
+class EchoTrial(unittest.TestCase):
+    listen = App.listen
+    send = App.send
+    entry = dict(domain="alexa_actionable_notifications", title="notification helper",
+                 state="loaded", entry_id="entry")
+    speaker = dict(id="media_player.kitchen", name="Kitchen")
+
+    def setUp(self):
+        self.enterContext(patch.object(server, "SUPERVISOR", "127.0.0.1"))
+        self.core = self.enterContext(patch.object(server, "core"))
+        self.port = self.listen(server.ingress_app(VALUES, "app", lambda: True))
+        self.boot = json.loads(self.send(self.port, "GET", "/settings.json")[1])["boot"]
+
+    def submit(self, **fields):
+        payload = {"echo": self.speaker["id"], "whisper": False, **fields}
+        return self.send(self.port, path="/trial", body=json.dumps(payload).encode(),
+                         **{"X-Setup-Boot": self.boot})
+
+    def test_only_private_preset_requests(self):
+        public = self.listen(server.public_app(VALUES))
+        self.assertEqual(self.send(public, path="/trial")[0], 404)
+        self.assertEqual(self.send(public, "GET", "/echoes.json")[0], 404)
+        with patch.object(server, "SUPERVISOR", "192.0.2.1"):
+            self.assertEqual(self.submit()[0], 403)
+            self.assertEqual(self.send(self.port, "GET", "/echoes.json")[0], 403)
+        self.assertEqual(self.send(self.port, path="/trial", body=b"{}",
+                                   **{"X-Setup-Boot": self.boot, "Sec-Fetch-Site": "cross-site"})[0], 403)
+        for fields in [dict(text="different"), dict(config_entry_id="other"),
+                       dict(whisper="false"), dict(echo=[self.speaker["id"]])]:
+            self.assertEqual(self.submit(**fields)[0], 400)
+        self.boot = "previous"
+        self.assertEqual(self.submit()[0], 403)
+        for values in [server.settings({}), dict(VALUES, backend="adventures")]:
+            self.port = self.listen(server.ingress_app(values, "app", lambda: True))
+            self.boot = json.loads(self.send(self.port, "GET", "/settings.json")[1])["boot"]
+            self.assertEqual(self.submit()[0], 503)
+            self.assertEqual(self.send(self.port, "GET", "/echoes.json")[0], 503)
+        self.core.assert_not_called()
+
+    def test_discovery_and_answer(self):
+        entries = [self.entry, dict(self.entry, title="another skill", entry_id="other")]
+        self.core.side_effect = [entries, [self.speaker], entries, [self.speaker],
+                                 {"changed_states": ["private"], "service_response": {
+                                     "status": "answered", "option_id": "coffee", "event_id": "private"}}]
+        self.assertEqual(json.loads(self.send(self.port, "GET", "/echoes.json")[1]),
+                         {"status": "ready", "echoes": [self.speaker]})
+        self.assertEqual(self.core.call_count, 2)
+        self.assertEqual(json.loads(self.submit(whisper=True)[1]),
+                         {"status": "answered", "option_id": "coffee"})
+        self.core.assert_called_with("services/alexa_actionable_notifications/ask_spoken_choice?return_response", {
+            "config_entry_id": "entry", "alexa_device": "media_player.kitchen",
+            "text": "Tea or coffee?", "whisper": True, "timeout": 30, "read_options": False,
+            "options": [dict(id="tea", label="Tea"), dict(id="coffee", label="Coffee")],
+        }, timeout=40)
+
+    def test_no_guessing_or_stale_speakers(self):
+        for entries in [[], [self.entry, self.entry], [dict(self.entry, state="not_loaded")],
+                        [dict(self.entry, title="another skill")]]:
+            self.core.side_effect = [entries]
+            self.assertEqual(json.loads(self.submit()[1]), {"status": "integration"})
+        self.core.side_effect = [[self.entry], [self.speaker], [self.entry], []]
+        self.assertEqual(json.loads(self.send(self.port, "GET", "/echoes.json")[1])["status"], "ready")
+        self.assertEqual(json.loads(self.submit()[1]), {"status": "missing"})
+        self.assertFalse(any(c.args[0].startswith("services/") for c in self.core.call_args_list))
+
+    def test_failure_is_not_an_answer_or_a_retry(self):
+        for outcome, expected in [(TimeoutError("private"), "unconfirmed"),
+                                  ({"service_response": {"status": "answered", "option_id": "other"}}, "unconfirmed"),
+                                  ({"service_response": {"status": "invalid_answer"}}, "invalid_answer"),
+                                  ({"service_response": {"status": "timeout"}}, "timeout")]:
+            self.core.reset_mock()
+            self.core.side_effect = [[self.entry], [self.speaker], outcome]
+            self.assertEqual(json.loads(self.submit()[1]), {"status": expected})
+            self.assertEqual(self.core.call_count, 3)
+
+
 class SupervisorTransport(unittest.TestCase):
+    def test_core_proxy(self):
+        with patch.dict(server.os.environ, {"SUPERVISOR_TOKEN": "fixture"}, clear=True), \
+                patch.object(server, "HTTPConnection") as connection:
+            http = connection.return_value
+            reply = http.getresponse.return_value
+            reply.status = 200
+            reply.read.return_value = b"[]"
+            self.assertEqual(server.core("template", {"template": server.ECHOES}), [])
+            connection.assert_called_once_with("supervisor", timeout=5)
+            method, path, body, headers = http.request.call_args.args
+            self.assertEqual((method, path), ("POST", "/core/api/template"))
+            self.assertEqual(json.loads(body), {"template": server.ECHOES})
+            self.assertIn("Authorization", headers)
+            reply.status = 302
+            with self.assertRaises(ValueError):
+                server.core("template", {})
+            self.assertEqual(http.request.call_count, 2)
+
     def test_self_api_transport(self):
         with patch.dict(self_config.os.environ, {"SUPERVISOR_TOKEN": "fixture"}, clear=True), \
                 patch.object(self_config, "HTTPConnection") as connection:

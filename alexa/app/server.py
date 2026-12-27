@@ -1,4 +1,5 @@
 """Two isolated HTTP listeners: Supervisor ingress and signed ASK callbacks."""
+from http.client import HTTPConnection, HTTPException
 import json
 import logging
 import os
@@ -26,6 +27,72 @@ ASSETS = {
     "/style.css": (HERE / "style.css", "text/css"),
     "/model.json": (HERE.parent / "interactionModels/custom/en-GB.json", "application/json"),
 }
+ECHOES = """
+{% set ns = namespace(players=[]) %}
+{% for player in expand(integration_entities('alexa_media'))
+   if player.domain == 'media_player' and has_value(player.entity_id)
+   and player.attributes.get('available', true) %}
+  {% set model = device_attr(player.entity_id, 'model') or '' %}
+  {% if model | regex_search('(?i)(^| )echo( |$)')
+        and not (model | regex_search('(?i)group|multi.room|fire.tv')) %}
+    {% set ns.players = ns.players + [{'id': player.entity_id, 'name': player.name}] %}
+  {% endif %}
+{% endfor %}
+{{ ns.players | sort(attribute='name') | to_json }}
+"""
+
+
+def core(path, payload=None, timeout=5):
+    """Fixed Supervisor proxy only. Never follow redirects or replay a POST."""
+    connection = HTTPConnection("supervisor", timeout=timeout)
+    try:
+        headers = {"Authorization": "Bearer " + os.environ["SUPERVISOR_TOKEN"],
+                   "Content-Type": "application/json"}
+        body = None if payload is None else json.dumps(payload).encode()
+        connection.request("GET" if body is None else "POST", "/core/api/" + path, body, headers)
+        reply = connection.getresponse()
+        if reply.status != 200:
+            raise ValueError("Home Assistant rejected request")
+        # Service responses can include unrelated changed states during the wait.
+        return json.loads(reply.read(4 * 1024 * 1024))
+    finally:
+        connection.close()
+
+
+def trial(invocation, request=None):
+    """Discover targets afresh, including on send. Never take a service or question from ingress."""
+    failure = "unavailable"
+    try:
+        entries = core("config/config_entries/entry?domain=alexa_actionable_notifications")
+        matches = [e["entry_id"] for e in entries
+                   if e["domain"] == BACKENDS[0] and e["state"] == "loaded"
+                   and e["title"].strip().lower() == invocation]
+        if len(matches) != 1:
+            return {"status": "integration"}
+        echoes = core("template", {"template": ECHOES})
+        if not isinstance(echoes, list) or not all(
+                e.keys() == {"id", "name"} and isinstance(e["name"], str)
+                and re.fullmatch(r"media_player\.[a-z0-9_]+", e["id"]) for e in echoes):
+            return {"status": "unavailable"}
+        if request is None:
+            return {"status": "ready", "echoes": echoes}
+        if not any(e["id"] == request["echo"] for e in echoes):
+            return {"status": "missing"}
+        failure = "unconfirmed"
+        result = core("services/alexa_actionable_notifications/ask_spoken_choice?return_response", {
+            "config_entry_id": matches[0], "alexa_device": request["echo"],
+            "text": "Tea or coffee?", "whisper": request["whisper"],
+            "options": [{"id": "tea", "label": "Tea"}, {"id": "coffee", "label": "Coffee"}],
+            "read_options": False, "timeout": 30,
+        }, timeout=40)["service_response"]
+        status = result["status"]
+        if status == "answered" and result["option_id"] in ("tea", "coffee"):
+            return {"status": status, "option_id": result["option_id"]}
+        if status in ("timeout", "busy", "cancelled", "launch_failed", "invalid_answer", "error"):
+            return {"status": status}
+    except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        pass  # Never send Core errors, changed states or credentials to the guide.
+    return {"status": failure}
 
 
 def settings(options):
@@ -96,10 +163,11 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None):
     # A fresh per-process value both binds forms to this boot and lets the
     # browser distinguish a restart from the old process still responding.
     boot = secrets.token_hex(24)
+    testing = threading.Lock()
     assets = {route: (path.read_bytes(), mime)
               for route, (path, mime) in ASSETS.items()}
 
-    def apply(env, start):
+    def submit(env, start):
         if (env.get("HTTP_X_SETUP_BOOT") != boot
                 or env.get("HTTP_SEC_FETCH_SITE", "same-origin") != "same-origin"):
             return response(start, "403 Forbidden")
@@ -108,26 +176,47 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None):
             if not 0 < size <= 4096 or env["CONTENT_TYPE"] != "application/json":
                 raise ValueError
             raw = json.loads(env["wsgi.input"].read(size))
-            if (not isinstance(raw, dict) or raw.keys() != values.keys()
+            if env["PATH_INFO"] == "/trial":
+                if (not isinstance(raw, dict) or raw.keys() != {"echo", "whisper"}
+                        or not isinstance(raw["echo"], str) or not isinstance(raw["whisper"], bool)):
+                    raise ValueError
+            elif (not isinstance(raw, dict) or raw.keys() != values.keys()
                     or not all(isinstance(v, str) for v in raw.values())
                     or raw != settings(raw) or not configured(raw)):
                 raise ValueError
         except (ValueError, KeyError, RecursionError):
             return response(start, "400 Bad Request")
+        if env["PATH_INFO"] == "/trial":
+            return run_trial(start, raw)
         state = controller.apply(raw) if controller else "unavailable"
         return response(start, "200 OK", json.dumps({"state": state}).encode(), "application/json")
+
+    def run_trial(start, request=None):
+        if not configured(values) or values["backend"] != BACKENDS[0] or not public_alive():
+            return response(start, "503 Service Unavailable")
+        # Leave the other ingress worker free for the watchdog and status reads.
+        if not testing.acquire(blocking=False):
+            result = {"status": "busy"}
+        else:
+            try:
+                result = trial(values["invocation_name"], request)
+            finally:
+                testing.release()
+        return response(start, "200 OK", json.dumps(result).encode(), "application/json")
 
     def serve(env, start):
         # Do not use forwarded addresses. The direct peer must be Supervisor.
         if env.get("REMOTE_ADDR") != SUPERVISOR:
             return response(start, "403 Forbidden")
         path = env["PATH_INFO"]
-        if path == "/apply" and env["REQUEST_METHOD"] == "POST":
-            return apply(env, start)
+        if path in ("/apply", "/trial") and env["REQUEST_METHOD"] == "POST":
+            return submit(env, start)
         if env["REQUEST_METHOD"] != "GET":
             return response(start, "405 Method Not Allowed")
         if path == "/health":
             return response(start, "200 OK" if public_alive() else "503 Service Unavailable")
+        if path == "/echoes.json":
+            return run_trial(start)
         if path == "/settings.json":
             body = json.dumps({
                 "options": values, "configured": configured(values),

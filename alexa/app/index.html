@@ -154,6 +154,20 @@
     </section>
     <section hidden>
       <h1>Link and test your Echo</h1>
+      <div id="trial" hidden>
+        <p>Once you’ve linked your account, send <b>“Tea or coffee?”</b> to one Echo. Say either answer and check the result here.</p>
+        <label>Echo
+          <select id="echo" disabled><option value="">Finding speakers…</option></select>
+        </label>
+        <div class="test-actions">
+          <label><input type="checkbox" id="whisper"> Whisper</label>
+          <button class="primary" id="sendTest" disabled>Send test</button>
+        </div>
+        <p id="testResult" role="status" aria-live="polite"></p>
+        <p id="speakerStatus" role="status"></p>
+      </div>
+      <p id="otherTrial" hidden>Send a harmless question from the selected integration, check the response there, then repeat with whispering enabled.</p>
+      <h2>Connection checks since app startup</h2>
       <dl class="review" id="checks" aria-live="polite">
         <dt>App listeners</dt><dd id="running"></dd>
         <dt>Configuration</dt><dd id="configured"></dd>
@@ -163,24 +177,23 @@
       </dl>
       <p id="freshness" role="status"></p>
       <button id="refresh">Refresh checks</button>
-      <p class="note">These checks show activity since the last app start. A signed Alexa request verifies the endpoint. Linking is confirmed when Home Assistant releases a question to the skill. A delivered answer confirms the conversation. Your first test can complete all three.</p>
+      <p class="note">Checks stay green after the first success, even if a later test fails. A signed Alexa request verifies the endpoint. Linking is confirmed when Home Assistant releases a question to the skill. A delivered answer confirms the conversation.</p>
       <h2>Enable your development skill</h2>
       <ol>
         <li>In the Alexa Developer Console, open <b>Test</b>. Set skill testing to <b>Development</b>.</li>
         <li>On your phone, open <b>Alexa → More → Skills &amp; Games → Your Skills → Dev</b>. Choose your new <b>Alexa Actionable Notifications</b> skill. Tap <b>Enable to Use</b> or <b>Settings → Link Account</b> if already enabled.</li>
         <li>Check the sign-in address, then sign in to Home Assistant as an administrator. Only link to a backend you control: the skill receives that account’s permissions. Wait for Alexa’s linking confirmation.</li>
       </ol>
-      <h2>Try a question</h2>
-      <p>Start in Home Assistant. Simply opening the skill by voice won’t create a question.</p>
-      <div id="trial">
+      <details id="manualTrial" hidden>
+        <summary>Try a question manually in Developer Tools</summary>
+        <p>Start in Home Assistant. Simply opening the skill by voice won’t create a question.</p>
         <ol>
           <li>In another tab, open <b>Developer Tools → Actions → Alexa Actionable Notifications: Ask and wait for a choice</b>.</li>
           <li>Select your integration and Echo. Enter <b>What would you like to drink?</b> and paste this list in <b>Options</b>.</li>
         </ol>
         <div id="choices"></div>
         <p>Leave whispering off and click <b>Perform action</b>. Answer <b>coffee</b>. Look for <code>status: answered</code> and <code>option_id: coffee</code> in the response. Repeat with <b>Whisper</b> enabled and listen for a quieter question.</p>
-      </div>
-      <p id="otherTrial" hidden>Send a harmless question from the selected integration, check the response there, then repeat with whispering enabled.</p>
+      </details>
       <details>
         <summary>Still waiting for a check?</summary>
         <p><b>No signed request:</b> check the Echo language, build result, invocation name, Skill ID, HTTPS route and certificate. Opening the endpoint in a browser isn’t a valid test.</p>

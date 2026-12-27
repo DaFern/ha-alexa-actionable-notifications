@@ -128,6 +128,7 @@ function report(settings) {
     el(id).classList.toggle("success", ok);
   }
   el("trial").hidden = settings.options.backend !== "alexa_actionable_notifications";
+  el("manualTrial").hidden = el("trial").hidden;
   el("otherTrial").hidden = !el("trial").hidden;
   el("freshness").textContent = "";
 }
@@ -184,8 +185,43 @@ const messages = {
   restart_unconfirmed: "Settings saved. Restart not confirmed. Check the app in Home Assistant and restart it if needed.",
 };
 
+const echoKey = "alexa-notifications.test-echo";
+const testMessages = {
+  integration: "Check that one loaded Alexa Actionable Notifications integration matches the invocation name. Otherwise use the manual test below.",
+  unavailable: "Couldn’t load speakers. Check the app’s Home Assistant API access and refresh checks.",
+  missing: "That Echo is no longer available. Choose another speaker.",
+  busy: "A question is already in progress. Wait for it to finish, then refresh checks.",
+  timeout: "No answer arrived within 30 seconds. Check the connection results below.",
+  invalid_answer: "Alexa couldn’t match the answer. Say “tea” or “coffee” when asked.",
+  cancelled: "The question was cancelled.",
+  launch_failed: "Couldn’t start the question. Check Alexa Media Player and the invocation name.",
+  error: "Alexa reported an error. Check the connection results below.",
+  unconfirmed: "Couldn’t confirm the result. The Echo may still ask the question. Wait before sending another test.",
+};
+
+async function loadEchoes() {
+  const picker = el("echo");
+  let selected = picker.value;
+  try { selected ||= localStorage.getItem(echoKey); } catch { /* Storage is optional. */ }
+  picker.replaceChildren(new Option("Choose an Echo", ""));
+  el("speakerStatus").textContent = "Finding available Echo speakers…";
+  const {status, echoes} = await load("./echoes.json", {signal: AbortSignal.timeout(15000)});
+  if (status !== "ready" || !echoes.length) {
+    el("speakerStatus").textContent = testMessages[status] ||
+      "No available Echo speakers found. Check Alexa Media Player, then refresh checks.";
+    return;
+  }
+  for (const {id, name} of echoes) picker.add(new Option(name, id));
+  if (echoes.some(e => e.id === selected)) picker.value = selected;
+  el("speakerStatus").textContent = "";
+  picker.disabled = false;
+  el("sendTest").disabled = !picker.value;
+}
+
 async function refreshChecks() {
+  if (el("refresh").disabled) return;
   el("refresh").disabled = true;
+  el("echo").disabled = el("sendTest").disabled = true;
   try {
     const updated = await load("./settings.json");
     if (updated.boot !== app.boot) {
@@ -193,10 +229,41 @@ async function refreshChecks() {
       return;
     }
     report(updated);
+    if (!el("trial").hidden) {
+      if (updated.running && updated.configured) {
+        try { await loadEchoes(); }
+        catch { el("speakerStatus").textContent = testMessages.unavailable; }
+      } else el("speakerStatus").textContent = "Check the app configuration and listener below.";
+    }
   } catch {
     el("freshness").textContent = "Couldn’t refresh. Results above may be out of date.";
   } finally {
     el("refresh").disabled = false;
+  }
+}
+
+async function sendTest() {
+  if (current !== 5 || el("sendTest").disabled || !el("echo").value) return;
+  const echo = el("echo").value, whisper = el("whisper").checked;
+  const speaker = el("echo").selectedOptions[0].textContent;
+  const result = el("testResult");
+  el("sendTest").disabled = el("echo").disabled = el("whisper").disabled = el("refresh").disabled = true;
+  result.classList.remove("success");
+  result.textContent = `Waiting for ${speaker}… Say “tea” or “coffee” after the question.`;
+  try {
+    const {status, option_id} = await load("./trial", {
+      method: "POST", headers: {"Content-Type": "application/json", "X-Setup-Boot": app.boot},
+      body: JSON.stringify({echo, whisper}), signal: AbortSignal.timeout(55000),
+    });
+    if (status === "answered" && ["tea", "coffee"].includes(option_id)) {
+      result.textContent = `✓ ${speaker} · Answer received: ${option_id}`;
+      result.classList.add("success");
+    } else result.textContent = testMessages[status] || testMessages.unconfirmed;
+  } catch {
+    result.textContent = testMessages.unconfirmed;
+  } finally {
+    el("whisper").disabled = el("refresh").disabled = false;
+    await refreshChecks();
   }
 }
 
@@ -276,6 +343,13 @@ async function start() {
   };
   el("apply").onclick = apply;
   el("refresh").onclick = refreshChecks;
+  el("echo").onchange = () => {
+    const echo = el("echo").value;
+    el("sendTest").disabled = !echo;
+    el("testResult").textContent = "";
+    try { localStorage.setItem(echoKey, echo); } catch { /* Keep the in-page choice. */ }
+  };
+  el("sendTest").onclick = sendTest;
   block("choices", "Options", '- id: "tea"\n  label: "Tea"\n- id: "coffee"\n  label: "Coffee"');
   tabs.forEach((tab, i) => tab.onclick = () => show(i));
   el("back").onclick = () => show(current === 5 && !draft ? 0 : current - 1);
