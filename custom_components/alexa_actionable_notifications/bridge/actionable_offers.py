@@ -1,0 +1,223 @@
+"""Bounded in-memory offers. All mutations are synchronous on HA's event loop."""
+
+from copy import deepcopy
+from dataclasses import dataclass
+import json
+import math
+import re
+import secrets
+import time
+
+from .spoken_choice_contract import ChoiceError, make_packet as choice_packet, normalize
+
+ID_PATTERN = re.compile(r"[1-9][0-9]{31}\Z")
+CB_PATTERN = re.compile(r"cb[0-9a-f]{16}\Z")
+PROBE_ID = "12345678901234567890123456789012"
+PRIVATE_PUBLISHED = "alexa_actionable_notifications_offer_published"
+CONF_INVOCATION = "skill_invocation_name"
+STORE = "alexa_actionable_notifications_offers"
+MAX_BYTES = 16384
+MAX_ENTRIES = 128
+
+
+class OfferError(Exception):
+    """Messages are fixed, never tokens, prompts, URLs or credentials."""
+
+
+def bounded_string(value, maximum=1024):
+    return isinstance(value, str) and bool(value.strip()) and len(value) <= maximum
+
+
+def invocation_name(value):
+    # One global invocation name, not any per-device configuration.
+    if (not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9 ]{1,59}", value)
+            or "  " in value or value.endswith(" ")):
+        raise OfferError("Configure the verified en-GB skill invocation name")
+    return value
+
+
+def make_packet(text, event_id, choices=None, *, options=None, read_options=True, dialogue=None):
+    if options is not None:
+        if choices is not None:
+            raise OfferError("Do not combine legacy choices and generic options")
+        try:
+            return choice_packet(text, event_id, options, read_options=read_options, dialogue=dialogue)
+        except ChoiceError as err:
+            raise OfferError(str(err)) from None
+    if not bounded_string(text, 4096) or not bounded_string(event_id, 255):
+        raise OfferError("Invalid notification fields")
+    packet = {"text": text, "event": event_id}
+    if choices is not None:
+        if not CB_PATTERN.fullmatch(event_id):
+            raise OfferError("Invalid v1 question correlation ID")
+        if (not isinstance(choices, list) or not 1 <= len(choices) <= 5
+                or any(not bounded_string(label, 255) or any(ord(c) < 32 for c in label)
+                       for label in choices)):
+            raise OfferError("Invalid choices")
+        if len({normalize(label) for label in choices}) != len(choices):
+            raise OfferError("Ambiguous choices")
+        packet.update(v=1, choices=list(choices))
+    if len(json.dumps(packet, ensure_ascii=False, allow_nan=False).encode()) > MAX_BYTES:
+        raise OfferError("Notification exceeds bounded transport size")
+    return packet
+
+
+@dataclass
+class Offer:
+    entry_id: str
+    target: str
+    packet: dict
+    expires: float
+    whisper: bool = False
+    phase: str = "pending"
+    binding: tuple | None = None
+    owner: str | None = None
+
+
+class OfferRegistry:
+    def __init__(self, *, clock=time.monotonic, random_below=secrets.randbelow,
+                 capacity=MAX_ENTRIES):
+        self.clock, self.random_below = clock, random_below
+        self.capacity = capacity
+        self.offers = {}
+        self.closed = False
+
+    def _purge(self):
+        now = self.clock()
+        self.offers = {key: offer for key, offer in self.offers.items() if now < offer.expires}
+        return now
+
+    def publish(self, entry_id, target, text, event_id, choices=None, ttl=90, *,
+                options=None, read_options=True, dialogue=None, whisper=False):
+        if self.closed:
+            raise OfferError("Notification transport is stopping")
+        if type(whisper) is not bool:
+            raise OfferError("Whisper must be a boolean")
+        packet = make_packet(text, event_id, choices, options=options,
+                             read_options=read_options, dialogue=dialogue)
+        if (not bounded_string(entry_id) or not bounded_string(target, 255)
+                or not target.startswith("media_player.")
+                or isinstance(ttl, bool) or not isinstance(ttl, (int, float))
+                or not math.isfinite(ttl) or not 1 <= ttl <= 180):
+            raise OfferError("Invalid notification target or lifetime")
+        now = self._purge()
+        if len(self.offers) >= self.capacity:
+            raise OfferError("Notification capacity reached")
+        token = None
+        for _ in range(16):
+            candidate = str(10**31 + self.random_below(9 * 10**31))
+            if ID_PATTERN.fullmatch(candidate) and candidate != PROBE_ID and candidate not in self.offers:
+                token = candidate
+                break
+        if token is None:
+            raise OfferError("Could not allocate a unique offer")
+        # A new notification on the SAME HA Echo target supersedes its old
+        # dialogue. Different targets remain fully parallel; no device map.
+        for previous in self.offers.values():
+            if previous.target == target and previous.phase in ("pending", "claimed"):
+                previous.phase = "revoked"
+        self.offers[token] = Offer(entry_id, target, packet, now + ttl, whisper=whisper)
+        return token
+
+    def _get(self, token, phase):
+        self._purge()
+        offer = self.offers.get(token) if isinstance(token, str) else None
+        if offer is None or offer.phase != phase:
+            raise OfferError("Offer unavailable")
+        return offer
+
+    @staticmethod
+    def _identity(owner, application, user, device, session):
+        if not all(bounded_string(value) for value in (owner, application, user, device, session)):
+            raise OfferError("Authenticated caller and ASK identity required")
+        return (application, user, device, session)
+
+    def claim(self, token, *, owner, application, user, device, session, request):
+        binding = self._identity(owner, application, user, device, session)
+        if not bounded_string(request):
+            raise OfferError("ASK request identity required")
+        offer = self._get(token, "pending")
+        # NO await between pending check and mutation: one-time, even for a
+        # replay of the exact same request. Lost claim responses fail closed.
+        offer.phase, offer.owner, offer.binding = "claimed", owner, binding
+        return {
+            "packet": deepcopy(offer.packet),
+            "whisper": offer.whisper,
+            "expires_in": max(0, offer.expires - self.clock()),
+        }
+
+    def complete(self, token, *, owner, application, user, device, session,
+                 response_type, response, status=None, person=None, emit=True):
+        binding = self._identity(owner, application, user, device, session)
+        offer = self._get(token, "claimed")
+        if offer.owner != owner or offer.binding != binding:
+            raise OfferError("Reply does not match claimed session")
+        if type(emit) is not bool:
+            raise OfferError("Invalid reply")
+        generic = offer.packet.get("v") in (2, 3)
+        if generic:
+            if response_type == "ResponseChoice":
+                if (not isinstance(response, str) or status != "selected"
+                        or response not in {o["id"] for o in offer.packet["options"]}):
+                    raise OfferError("Selection ID was not offered")
+            elif response_type != "ResponseNone" or response != "ResponseNone":
+                raise OfferError("Invalid spoken choice reply")
+        elif response_type in ("ResponseYes", "ResponseNo", "ResponseNone"):
+            if response != response_type or (offer.packet.get("choices") and response_type != "ResponseNone"):
+                raise OfferError("Invalid reply")
+        elif response_type == "ResponseSelect":
+            if not bounded_string(response, 1024):
+                raise OfferError("Invalid selection")
+            if "choices" in offer.packet:
+                matches = [label for label in offer.packet["choices"]
+                            if normalize(label) == normalize(response)]
+                if len(matches) != 1:
+                    raise OfferError("Selection was not offered")
+                response = matches[0]
+        elif response_type in ("ResponseNumeric", "ResponseDuration"):
+            if offer.packet.get("choices") or isinstance(response, bool):
+                raise OfferError("Invalid numeric reply")
+            try:
+                number = float(response)
+            except (ValueError, TypeError, OverflowError):
+                raise OfferError("Invalid numeric reply") from None
+            if not math.isfinite(number) or (response_type == "ResponseDuration" and number < 0):
+                raise OfferError("Invalid numeric reply")
+        else:
+            raise OfferError("Unsupported response type")
+        event = {"event_id": offer.packet["event"],
+                 "event_response_type": response_type, "event_response": response}
+        if status is not None:
+            if status not in ("selected", "cancelled", "timeout", "expired", "error",
+                              "invalid_answer", "invalid_session", "session_ended"):
+                raise OfferError("Invalid terminal status")
+            if ((status == "selected" and response_type not in ("ResponseSelect", "ResponseChoice"))
+                    or (status != "selected" and response_type != "ResponseNone")):
+                raise OfferError("Invalid status/response pairing")
+            event["event_status"] = status
+        if generic:
+            # Existing event payloads remain unchanged; v2 listeners match both IDs.
+            event["offer_id"] = token
+            if offer.packet["v"] == 3:
+                event["target"] = offer.target
+        if person is not None:
+            if not bounded_string(person):
+                raise OfferError("Invalid person identity")
+            event["event_person_id"] = person
+        # Retire BEFORE event dispatch. No second completion/event can pass.
+        offer.phase = "completed"
+        return event if emit else None
+
+    def revoke(self, token):
+        offer = self.offers.get(token)
+        if offer is not None and offer.phase in ("pending", "claimed"):
+            offer.phase = "revoked"
+
+    def revoke_entry(self, entry_id):
+        for offer in self.offers.values():
+            if offer.entry_id == entry_id and offer.phase in ("pending", "claimed"):
+                offer.phase = "revoked"
+
+    def shutdown(self):
+        self.closed = True
+        self.offers.clear()

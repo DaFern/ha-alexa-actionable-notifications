@@ -1,0 +1,45 @@
+{
+  "title": "Alexa Actionable Notifications",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect your Alexa skill",
+        "description": "Enter the invocation name in your English (UK) interaction model, without the wake word.",
+        "data": {"skill_invocation_name": "Skill invocation name"}
+      }
+    },
+    "error": {"invalid_invocation": "Use 2–60 lowercase letters, numbers and single spaces, beginning with a letter."},
+    "abort": {"single_instance_allowed": "This integration is already configured."}
+  },
+  "services": {
+    "send_actionable_notification": {
+      "name": "Send a question",
+      "description": "Submit a question and listen for its alexa_actionable_notification event.",
+      "fields": {
+        "config_entry_id": {"name": "Notification integration", "description": "Choose the configured skill."},
+        "alexa_device": {"name": "Echo", "description": "Speaker for the conversation."},
+        "text": {"name": "Question", "description": "The plain text Alexa should say."},
+        "event_id": {"name": "Event ID", "description": "Use a different ID for every question."},
+        "whisper": {"name": "Whisper", "description": "Whisper the question, reprompts and acknowledgements."},
+        "ttl": {"name": "Lifetime", "description": "Seconds before the offer expires."},
+        "choices": {"name": "Legacy book titles", "description": "One to five titles. Requires an event ID of cb followed by 16 lowercase hexadecimal digits."}
+      }
+    },
+    "ask_spoken_choice": {
+      "name": "Ask and wait for a choice",
+      "description": "Return the selected option or a non-answer status to the calling script.",
+      "fields": {
+        "config_entry_id": {"name": "Notification integration", "description": "Choose the configured skill."},
+        "alexa_device": {"name": "Echo", "description": "Speaker for the conversation."},
+        "text": {"name": "Question", "description": "The plain text Alexa should say."},
+        "options": {"name": "Options", "description": "List of one to five objects with id, label and optional synonyms."},
+        "read_options": {"name": "Read options", "description": "Add the labels to the question. Turn off for dialogue."},
+        "dialogue": {"name": "Dialogue rules", "description": "Set reprompt, yes, no, unsure and retry_only to use a custom clarification."},
+        "whisper": {"name": "Whisper", "description": "Whisper all spoken parts of this exchange."},
+        "timeout": {"name": "Timeout", "description": "Maximum seconds to wait, including launch."}
+      }
+    },
+    "claim_actionable_offer": {"name": "Claim one offer (skill only)", "description": "Bind a pending offer to one authenticated Alexa session."},
+    "reply_actionable_offer": {"name": "Return an answer (skill only)", "description": "Complete an authenticated offer only once."}
+  }
+}

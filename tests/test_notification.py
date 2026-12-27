@@ -1,0 +1,155 @@
+"""Exercise the standalone offer protocol with real ASK response objects."""
+
+import importlib
+import json
+import os
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from dialogue import Dialogue, EVENT
+from bridge.actionable_offers import OfferError, OfferRegistry
+import correlated
+
+BEACONS = [
+    dict(id="blue", label="Blue", synonyms=["ocean light"]),
+    dict(id="gold", label="Gold", synonyms=["sunlight"]),
+]
+RULES = dict(yes="gold", no="blue", unsure=None, retry_only=True,
+             reprompt="Should we light the golden one?")
+WHISPER = '<amazon:effect name="whispered">'
+
+
+class Conversations(unittest.TestCase):
+    def test_dialogue(self):
+        for saying, expected in [("ocean light", "blue"), ("sunlight", "gold"),
+                                 ("AMAZON.YesIntent", "gold"), ("AMAZON.NoIntent", "blue")]:
+            with self.subTest(saying=saying):
+                d = Dialogue()
+                reply = d.open("Which beacon?", options=BEACONS, read_options=False,
+                               dialogue=RULES, whisper=True)
+                self.assertEqual(reply.output_speech.ssml,
+                                 f"<speak>{WHISPER}Which beacon?</amazon:effect></speak>")
+                self.assertIn(WHISPER, reply.reprompt.output_speech.ssml)
+                if saying.startswith("AMAZON."):
+                    retry = d.turn("Select", Selections="I'm not sure")
+                    self.assertIn(WHISPER + RULES["reprompt"], retry.output_speech.ssml)
+                    self.assertFalse(d.events)
+                    result = d.turn(saying)
+                else:
+                    result = d.turn("Select", Selections=saying)
+                self.assertIsNone(result.output_speech)
+                event, = d.events
+                self.assertEqual(event["target"], "media_player.mock")
+                self.assertEqual(event["event_response"], expected)
+                self.assertEqual(event["event_status"], "selected")
+
+    def test_refusal_cannot_turn_into_acceptance(self):
+        d = Dialogue()
+        d.open("Which?", options=BEACONS, dialogue=RULES, read_options=False)
+        d.turn("AMAZON.NoIntent")
+        self.assertFalse(d.events)
+        d.turn("AMAZON.YesIntent")
+        self.assertEqual(d.events[0]["event_status"], "invalid_answer")
+
+    def test_whisper_only_one_session(self):
+        d = Dialogue()
+        r = d.open("Tea & <break/>?", whisper=True)
+        self.assertIn(WHISPER + "Tea &amp; &lt;break/&gt;?", r.output_speech.ssml)
+        self.assertIn(WHISPER, d.turn("AMAZON.HelpIntent").reprompt.output_speech.ssml)
+        self.assertIn(WHISPER, d.turn("AMAZON.CancelIntent").output_speech.ssml)
+        self.assertEqual(d.events[0]["event_status"], "cancelled")
+        self.assertNotIn(WHISPER, d.open("Next?").output_speech.ssml)
+        self.assertNotIn(WHISPER, d.turn("AMAZON.NoIntent").output_speech.ssml)
+
+    def test_legacy_hints(self):
+        packet = {"event": "any_whisper_question", "text": "Ready?"}
+        self.assertTrue(correlated.voice_settings({}, packet))
+        self.assertFalse(correlated.voice_settings({"whisper": False}, packet))
+        d = Dialogue()
+        r = d.open("<amazon:effect name='whispered'>A & B?</amazon:effect>")
+        self.assertIn(WHISPER + "A &amp; B?", r.output_speech.ssml)
+        self.assertIn(WHISPER, d.turn("AMAZON.YesIntent").output_speech.ssml)
+
+    def test_all_choice_formats(self):
+        for options in (dict(choices=["Sunrise", "Sunset"]), dict(options=BEACONS)):
+            d = Dialogue()
+            self.assertIn(WHISPER, d.open("Pick", whisper=True, **options).output_speech.ssml)
+            self.assertIn(WHISPER, d.turn("Number", Numbers="1").output_speech.ssml)
+            self.assertEqual(d.events[0]["event_status"], "selected")
+
+    def test_numbers_and_durations(self):
+        for name, slots, expected in [("Number", {"Numbers": "120"}, "120"),
+                                      ("Duration", {"Durations": "PT5M"}, 300)]:
+            d = Dialogue()
+            d.open("How much?", whisper=True)
+            self.assertIn(WHISPER, d.turn(name, **slots).output_speech.ssml)
+            self.assertEqual(d.events[0]["event_response"], expected)
+
+    def test_one_time_and_binding(self):
+        now = [0]
+        store = OfferRegistry(clock=lambda: now[0])
+        who = dict(owner="owner", application="app", user="user", device="speaker", session="s")
+        answer = dict(response="ResponseYes", response_type="ResponseYes")
+        first, second = [store.publish("entry", "media_player." + name, "Ready?", EVENT)
+                         for name in ("one", "two")]
+        store.claim(first, request="r", **who)
+        with self.assertRaises(OfferError):
+            store.claim(first, request="r", **who)
+        for field in who:
+            with self.assertRaises(OfferError):
+                store.complete(first, **dict(who, **{field: "changed"}), **answer)
+        store.complete(first, **who, **answer)
+        with self.assertRaises(OfferError):
+            store.complete(first, **who, **answer)
+        now[0] = 91
+        with self.assertRaises(OfferError):
+            store.claim(second, request="r", **who)
+
+    def test_lambda_round_trip(self):
+        """Call the deployed entry point shape; replace just the HTTP boundary."""
+        application = {"applicationId": "test"}
+        user = {"userId": "member", "accessToken": "offline-only"}
+        envelope = {
+            "version": "1.0",
+            "session": {"application": application, "new": True, "sessionId": "s",
+                        "user": user, "attributes": {}},
+            "context": {"System": {"application": application, "user": user,
+                                   "device": {"deviceId": "speaker", "supportedInterfaces": {}}}},
+            "request": {"type": "IntentRequest", "locale": "en-GB", "requestId": "r",
+                        "intent": {"name": "OpenOffer", "slots": {}}},
+        }
+        registry = OfferRegistry()
+        offer = registry.publish("entry", "media_player.mock", "Ready?", "demo", whisper=True)
+        envelope["request"]["intent"]["slots"]["OfferToken"] = {"name": "OfferToken", "value": offer}
+        events = []
+
+        def http(method, url, **kwargs):
+            self.assertEqual(method, "POST")
+            self.assertFalse(kwargs["redirect"])
+            self.assertFalse(kwargs["retries"])
+            base = "https://example.invalid/api/services/alexa_actionable_notifications/"
+            body = json.loads(kwargs["body"])
+            token = body.pop("offer_id")
+            if url == base + "claim_actionable_offer?return_response":
+                result = registry.claim(token, owner="owner", **body)
+            else:
+                self.assertEqual(url, base + "reply_actionable_offer?return_response")
+                events.append(registry.complete(token, owner="owner", **body))
+                result = {"status": "delivered"}
+            return SimpleNamespace(status=200, data=json.dumps({"service_response": result}).encode())
+
+        with patch.dict(os.environ, ASK_SKILL_ID="test", HA_URL="https://example.invalid",
+                        HA_DOMAIN="alexa_actionable_notifications"), \
+                patch.object(correlated.urllib3.PoolManager, "request", side_effect=http):
+            handler = importlib.import_module("lambda_function").lambda_handler
+            first = handler(envelope, None)
+            self.assertIn(WHISPER, first["response"]["outputSpeech"]["ssml"])
+            self.assertNotIn(user["accessToken"], json.dumps(first))
+            envelope["session"].update(new=False, attributes=first["sessionAttributes"])
+            envelope["request"].update(requestId="reply", intent={"name": "AMAZON.YesIntent"})
+            second = handler(envelope, None)
+            self.assertIn(WHISPER, second["response"]["outputSpeech"]["ssml"])
+            self.assertTrue(second["response"]["shouldEndSession"])
+            self.assertEqual(events, [{"event_id": "demo", "event_response_type": "ResponseYes",
+                                       "event_response": "ResponseYes"}])

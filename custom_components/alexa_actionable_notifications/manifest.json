@@ -1,0 +1,14 @@
+{
+  "domain": "alexa_actionable_notifications",
+  "name": "Alexa Actionable Notifications",
+  "codeowners": ["@DaFern"],
+  "config_flow": true,
+  "dependencies": ["alexa_media"],
+  "documentation": "https://github.com/DaFern/ha-alexa-actionable-notifications",
+  "integration_type": "service",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/DaFern/ha-alexa-actionable-notifications/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

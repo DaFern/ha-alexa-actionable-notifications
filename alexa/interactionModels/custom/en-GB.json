@@ -1,0 +1,74 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "notification helper",
+      "intents": [
+        {
+          "name": "OpenOffer",
+          "samples": ["open offer {OfferToken}"],
+          "slots": [{"name": "OfferToken", "type": "AMAZON.SearchQuery"}]
+        },
+        {
+          "name": "Select",
+          "samples": [
+            "{Selections}", "{Selections} please", "please {Selections}",
+            "I choose {Selections}", "I want {Selections}", "I'd like {Selections}",
+            "I'd prefer {Selections}", "can we have {Selections}", "let's go with {Selections}",
+            "she should {Selections}", "he should {Selections}",
+            "I want her to {Selections}", "I want him to {Selections}"
+          ],
+          "slots": [{"name": "Selections", "type": "Selections"}]
+        },
+        {
+          "name": "Number",
+          "slots": [{"name": "Numbers", "type": "AMAZON.FOUR_DIGIT_NUMBER"}],
+          "samples": ["{Numbers}", "my answer is {Numbers}"]
+        },
+        {
+          "name": "Duration",
+          "slots": [{"name": "Durations", "type": "AMAZON.DURATION"}],
+          "samples": ["{Durations}", "give me {Durations}"]
+        },
+        {
+          "name": "ContinueReading",
+          "samples": ["carry on", "continue", "continue my book", "continue reading", "carry on reading", "continue the book"]
+        },
+        {
+          "name": "ContinueNamedBook",
+          "samples": ["continue with {ResumeTitle}", "carry on with {ResumeTitle}", "continue reading {ResumeTitle}"],
+          "slots": [{"name": "ResumeTitle", "type": "AMAZON.SearchQuery"}]
+        },
+        {
+          "name": "ChooseAnotherBook",
+          "samples": ["another one", "another book", "choose another book", "a different book", "choose a different book", "a different one"]
+        },
+        {
+          "name": "Date",
+          "slots": [{"name": "Times", "type": "AMAZON.TIME"}, {"name": "Dates", "type": "AMAZON.DATE"}],
+          "samples": ["{Dates}", "at {Times}", "{Dates} at {Times}"]
+        },
+        {"name": "AMAZON.SelectIntent", "samples": []},
+        {"name": "AMAZON.ResumeIntent", "samples": []},
+        {"name": "AMAZON.YesIntent", "samples": ["yes"]},
+        {"name": "AMAZON.NoIntent", "samples": ["no"]},
+        {"name": "AMAZON.StopIntent", "samples": []},
+        {"name": "AMAZON.CancelIntent", "samples": []},
+        {"name": "AMAZON.NavigateHomeIntent", "samples": []},
+        {"name": "AMAZON.HelpIntent", "samples": []}
+      ],
+      "types": [
+        {
+          "name": "Selections",
+          "values": [
+            {"name": {"value": "Tea"}},
+            {"name": {"value": "Coffee"}},
+            {"name": {"value": "Netflix"}},
+            {"name": {"value": "YouTube"}},
+            {"name": {"value": "Amazon Prime", "synonyms": ["Amazon Video", "Amazon"]}},
+            {"name": {"value": "Hulu"}}
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,182 @@
+# Alexa Actionable Notifications
+
+Ask a question on an Echo and use the spoken answer in Home Assistant. Send a
+yes/no, number or duration question, or wait for a choice from a list you supply
+at runtime. Set `whisper: true` for a quiet conversation.
+
+This repository contains the **Home Assistant integration**, **AWS Lambda
+source**, and **English (UK) Alexa interaction model**. Each household deploys
+its own development skill. There is no shared hosted service.
+
+**Status: 0.1.0 preview.** The protocol and Alexa SDK have offline tests.
+Installation in Home Assistant, an Amazon model build and a real Echo exchange
+still need verification for this standalone release.
+
+## Install
+
+1. Start with Home Assistant Core 2026.12, the API version targeted here.
+   Install and sign in to [Alexa Media Player](https://github.com/alandtse/alexa_media_player).
+   Check that your Echo is an available `media_player` entity and accepts
+   `media_content_type: custom` commands. Use an English (UK) Echo.
+2. Copy `custom_components/alexa_actionable_notifications` into your Home
+   Assistant configuration's `custom_components/` directory. Restart Home
+   Assistant, then open **Settings → Devices & services → Add integration →
+   Alexa Actionable Notifications**. Enter `notification helper`, or the
+   invocation name you choose in the model.
+3. [Set up your Alexa skill and Lambda](alexa/README.md). Use a separate
+   invocation name for each backend. The standalone integration needs neither
+   Music Assistant nor Adventures.
+4. In **Developer Tools → Actions**, select **Alexa Actionable Notifications:
+   Ask and wait for a choice**. Select the integration and the speaker. Use
+   YAML mode to copy the generated `config_entry_id` and `alexa_device`
+   into the examples. Replace both example values throughout.
+
+## Try a question
+
+Run this in a script. Say “a cuppa” or “coffee”. Inspect the `drink` variable
+in the trace. The action listens before launching the skill and waits for a
+matching response.
+
+```yaml
+sequence:
+  - action: alexa_actionable_notifications.ask_spoken_choice
+    data:
+      config_entry_id: "REPLACE_WITH_ENTRY_ID"
+      alexa_device: media_player.example_echo
+      text: "What would you like to drink?"
+      whisper: true
+      options:
+        - id: "tea"
+          label: "Tea"
+          synonyms:
+            - "a cuppa"
+        - id: "coffee"
+          label: "Coffee"
+    response_variable: drink
+  - condition: template
+    value_template: "{{ drink.status == 'answered' and drink.option_id == 'tea' }}"
+  - action: persistent_notification.create
+    data:
+      message: "Tea was selected."
+```
+
+`options` takes 1–5 unique IDs and labels and up to 20 synonyms per option.
+Use lowercase IDs starting with a letter, followed by letters, digits or
+underscores (64 characters maximum). Labels and aliases must be unambiguous.
+Use `read_options: false` if the question already names the choices. `timeout`
+defaults to 35 seconds (1–90). Check `status` first: only `answered` includes
+`option_id` and `option_label`. Other outcomes include `busy`, `cancelled`,
+`invalid_answer`, `timeout`, `error` and `launch_failed`.
+
+### Ask a follow-up in the same turn
+
+This uses the v3 dialogue rules from Adventures. The question and custom
+clarification replace the spoken menu and selection acknowledgement. The
+caller decides what to do next.
+
+```yaml
+action: alexa_actionable_notifications.ask_spoken_choice
+data:
+  config_entry_id: "REPLACE_WITH_ENTRY_ID"
+  alexa_device: media_player.example_echo
+  text: "Which beacon should we light, blue or gold?"
+  read_options: false
+  options:
+    - id: "blue"
+      label: "Blue"
+      synonyms:
+        - "ocean light"
+    - id: "gold"
+      label: "Gold"
+      synonyms:
+        - "sunlight"
+  dialogue:
+    reprompt: "Should we light the golden one?"
+    "yes": "gold"
+    "no": "blue"
+    unsure:
+    retry_only: true
+response_variable: beacon
+```
+
+`yes`, `no` and `unsure` each map to an offered ID or an empty value for
+no decision. With `retry_only: true`, yes/no mappings apply only after
+clarification. An initial refusal cannot become acceptance on retry. Two
+unresolved answers end the exchange. For ordinary v2 menus, a pair of IDs
+`accept_yes_intent` and `accept_no_intent` opts in to direct yes/no answers.
+
+### Receive events instead
+
+In **Developer Tools → Events**, start listening to
+`alexa_actionable_notification` **before** sending the following action.
+Use a fresh `event_id` for each call. This action returns immediately with
+`status: submitted` and `offer_id`; submission does not confirm playback.
+
+```yaml
+action: alexa_actionable_notifications.send_actionable_notification
+data:
+  config_entry_id: "REPLACE_WITH_ENTRY_ID"
+  alexa_device: media_player.example_echo
+  event_id: "timer_{{ now().strftime('%Y%m%d%H%M%S%f') }}"
+  text: "How many minutes should I wait?"
+  ttl: 90
+response_variable: submission
+```
+
+Match the `event_id` and check `event_response_type` before consuming
+`event_response`. For example, saying “five minutes” can return
+`ResponseDuration` with `300` seconds; “five” can return `ResponseNumeric`
+as a string. Validate numbers and units in the calling automation. Yes and
+no return `ResponseYes` and `ResponseNo`. `ResponseSelect` carries a resolved
+label; `ResponseNone` is not a negative answer. Cancellation can set
+`event_status: cancelled`. A missing answer can also produce **no event**,
+so always bound the wait. Date/time input only reprompts.
+
+The legacy `choices` field accepts 1–5 book titles and requires an event ID
+of `cb` and 16 lowercase hexadecimal digits. For general choices use
+`ask_spoken_choice`, which generates the ID, checks both IDs and returns
+the result. Its underlying event uses `ResponseChoice`, the option ID and
+`event_status: selected`; v3 also includes the speaker in `target`.
+
+## How it works
+
+Home Assistant asks Alexa Media Player to open a short-lived offer by its
+random 32-digit identifier. The skill claims it using the linked account
+and sends one reply bound to that account and the Alexa application, user,
+device and session. No speaker mapping or shared helper is required. New
+offers on a speaker supersede earlier ones; a second simultaneous waiting
+call on that speaker returns `busy`. Restarting clears all offers.
+
+The actions require administrator privileges. Keep your Lambda private and
+restrict the Alexa trigger to your skill. Treat anyone near the Echo as a
+possible respondent; spoken answers are not proof of identity. Amazon and
+your Lambda process the question and answer. Home Assistant events and traces
+may include the spoken data and Alexa person ID. Keep them out of public logs.
+
+Whispering is off by default. The skill escapes user text and applies the
+effect to questions, spoken replies and reprompts. Silent responses stay
+silent. For older integrations the skill also recognises a whole-question
+`<amazon:effect name="whispered">…</amazon:effect>` wrapper, or a `whisper`
+segment in an underscore-separated event ID when the backend supplies no flag.
+
+## Development
+
+Use Python 3.13 in an isolated environment. From the repository root:
+
+```sh
+python -m venv .venv
+.venv/bin/python -m pip install -r alexa/lambda/requirements.txt
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+The tests use in-memory offers and the ASK SDK, without AWS or a live home.
+Keep the two `spoken_choice_contract.py` copies identical so each package
+can be installed separately. Test on a development Home Assistant instance
+before deployment: verify both actions, cancellation, speaker selection,
+whispering and expiry. Alexa recognition varies by device and locale.
+
+The one-use transport and choice handlers come from DaFern's Music Assistant
+Chapters and Adventures projects. The event vocabulary is compatible with
+[Alexa Actions](https://github.com/keatontaylor/alexa-actions). This project
+ships its own skill implementation. [MIT licence](LICENSE); external packages
+retain their own licences.
