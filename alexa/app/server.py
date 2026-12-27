@@ -4,6 +4,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import secrets
 import socket
 import threading
 
@@ -11,6 +12,7 @@ from waitress import create_server
 
 from correlated import LOCALES
 from notification_skill import build_handler
+from self_config import SelfConfig
 from verification import Verifier
 
 HERE = Path(__file__).resolve().parent
@@ -56,11 +58,11 @@ def response(start, status, body=b"", mime="text/plain"):
     return [body]
 
 
-def public_app(values):
+def public_app(values, observe=None):
     ready = configured(values)
     if ready:
         verifier = Verifier(values["skill_id"])
-        handler = build_handler(values["skill_id"], values["ha_url"], values["backend"])
+        handler = build_handler(values["skill_id"], values["ha_url"], values["backend"], observe)
 
     def receive(env, start):
         if env["PATH_INFO"] != PUBLIC_PATH or env["REQUEST_METHOD"] != "POST":
@@ -79,6 +81,8 @@ def public_app(values):
             event = verifier.verify(body, env)
         except Exception:
             return response(start, "400 Bad Request")
+        if observe:
+            observe("signed")
         try:
             payload = json.dumps(handler(event, None), allow_nan=False).encode()
         except Exception:
@@ -88,23 +92,51 @@ def public_app(values):
     return receive
 
 
-def ingress_app(values, hostname, public_alive):
+def ingress_app(values, hostname, public_alive, controller=None, evidence=None):
+    # A fresh per-process value both binds forms to this boot and lets the
+    # browser distinguish a restart from the old process still responding.
+    boot = secrets.token_hex(24)
     assets = {route: (path.read_bytes(), mime)
               for route, (path, mime) in ASSETS.items()}
-    assets["/settings.json"] = (json.dumps({
-        "options": values, "configured": configured(values),
-        "hostname": hostname, "path": PUBLIC_PATH, "locales": LOCALES,
-    }).encode(), "application/json")
+
+    def apply(env, start):
+        if (env.get("HTTP_X_SETUP_BOOT") != boot
+                or env.get("HTTP_SEC_FETCH_SITE", "same-origin") != "same-origin"):
+            return response(start, "403 Forbidden")
+        try:
+            size = int(env["CONTENT_LENGTH"])
+            if not 0 < size <= 4096 or env["CONTENT_TYPE"] != "application/json":
+                raise ValueError
+            raw = json.loads(env["wsgi.input"].read(size))
+            if (not isinstance(raw, dict) or raw.keys() != values.keys()
+                    or not all(isinstance(v, str) for v in raw.values())
+                    or raw != settings(raw) or not configured(raw)):
+                raise ValueError
+        except (ValueError, KeyError, RecursionError):
+            return response(start, "400 Bad Request")
+        state = controller.apply(raw) if controller else "unavailable"
+        return response(start, "200 OK", json.dumps({"state": state}).encode(), "application/json")
 
     def serve(env, start):
         # Do not use forwarded addresses. The direct peer must be Supervisor.
         if env.get("REMOTE_ADDR") != SUPERVISOR:
             return response(start, "403 Forbidden")
+        path = env["PATH_INFO"]
+        if path == "/apply" and env["REQUEST_METHOD"] == "POST":
+            return apply(env, start)
         if env["REQUEST_METHOD"] != "GET":
             return response(start, "405 Method Not Allowed")
-        path = env["PATH_INFO"]
         if path == "/health":
             return response(start, "200 OK" if public_alive() else "503 Service Unavailable")
+        if path == "/settings.json":
+            body = json.dumps({
+                "options": values, "configured": configured(values),
+                "hostname": hostname, "path": PUBLIC_PATH, "locales": LOCALES,
+                "boot": boot, "running": public_alive(),
+                "apply_state": controller.state if controller else "unavailable",
+                "evidence": sorted(evidence.copy()) if evidence else [],
+            }).encode()
+            return response(start, "200 OK", body, "application/json")
         if path not in assets:
             return response(start, "404 Not Found")
         return response(start, "200 OK", *assets[path])
@@ -113,7 +145,8 @@ def ingress_app(values, hostname, public_alive):
 
 
 def main():
-    values = settings(json.loads(Path("/data/options.json").read_text()))
+    initial = json.loads(Path("/data/options.json").read_text())
+    values = settings(initial)
     if os.getuid() == 0:
         os.setgroups([])
         os.setgid(65534)
@@ -123,9 +156,10 @@ def main():
     limits = dict(host="0.0.0.0", max_request_body_size=262145,
                   max_request_header_size=16384, channel_timeout=15,
                   connection_limit=64, expose_tracebacks=False)
-    public = create_server(public_app(values), port=8590, threads=4, **limits)
+    evidence = set()  # Only milestone names, scoped to this process.
+    public = create_server(public_app(values, evidence.add), port=8590, threads=4, **limits)
     worker = threading.Thread(target=public.run, daemon=True)
-    guide = ingress_app(values, socket.gethostname(), worker.is_alive)
+    guide = ingress_app(values, socket.gethostname(), worker.is_alive, SelfConfig(initial), evidence)
     admin = create_server(guide, port=8099, threads=2, **limits)
     worker.start()
     print("Notification endpoint configured." if configured(values)

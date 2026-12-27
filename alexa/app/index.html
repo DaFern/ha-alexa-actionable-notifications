@@ -15,12 +15,20 @@
   </header>
   <nav aria-label="Setup steps">
     <button>1 · Skill</button><button>2 · Model</button><button>3 · Endpoint</button>
-    <button>4 · Link</button><button>5 · Test</button>
+    <button>4 · Link</button><button>5 · Apply</button><button>6 · Test</button>
   </nav>
   <article hidden>
     <section>
       <h1>Create your skill</h1>
-      <p>Keep this guide open while you work in the Amazon console. Use the Amazon account registered to your Echo.</p>
+      <p>Use the Amazon account registered to your Echo. Keep this guide open in one tab and Amazon in another. Closing the guide loses unsaved entries.</p>
+      <details>
+        <summary>Before you start · Home Assistant checklist</summary>
+        <ol>
+          <li>Install and sign in to Alexa Media Player. Check that your Echo appears as an available media player.</li>
+          <li>For a new setup, <a href="https://github.com/DaFern/ha-alexa-actionable-notifications#install" target="_blank" rel="noopener noreferrer">install the standalone integration ↗</a> and restart Home Assistant. Under <b>Settings → Devices &amp; services → Add integration</b>, select <b>Alexa Actionable Notifications</b>. Use <b>notification helper</b> as the invocation name.</li>
+          <li>The integration sends questions. This app hosts the skill. You’ll need a public HTTPS address on port 443 and a proxy that can forward one path to this app.</li>
+        </ol>
+      </details>
       <label>Echo language
         <select id="locale" required aria-describedby="languageHint">
           <option value="">Choose your Echo’s language…</option>
@@ -47,7 +55,7 @@
       <p>In Amazon’s <b>Skills</b> list, find the new skill and click <b>View Skill ID</b>. Copy the entire ID starting with <b>amzn1.ask.skill.</b> and paste it below.</p>
       <label>Alexa skill ID<input id="skill_id" autocomplete="off" placeholder="amzn1.ask.skill.…" required maxlength="145"></label>
       <label>Public Home Assistant address<input id="ha_url" type="url" placeholder="https://ha.example.org" required></label>
-      <small>Use your public HTTPS address on port 443. The guide adds /alexa-notifications in step 3.</small>
+      <small>Enter only the public address, e.g. https://ha.example.org. Leave out /lovelace, the app path and local port 8123. The guide adds /alexa-notifications in step 3.</small>
       <label>Invocation name<input id="invocation_name" maxlength="60" required></label>
       <small>This is the spoken name, for example “notification helper”. Leave out “Alexa”. Use the same words in your Home Assistant integration and every language model.</small>
       <label>Integration<select id="backend">
@@ -56,7 +64,7 @@
         <option value="adventures">Adventures</option>
       </select></label>
       <small>For a new setup, <a href="https://github.com/DaFern/ha-alexa-actionable-notifications#install" target="_blank" rel="noopener noreferrer">install Alexa Actionable Notifications and Alexa Media Player ↗</a>. Choose Music Assistant Chapters or Adventures only if that integration already sends your questions. One app serves one integration.</small>
-      <p class="note">This guide prepares settings in your browser. Save them in the app’s Configuration tab in step 5. Closing the guide loses unsaved entries.</p>
+      <p class="note">Already have a working skill? Keep it enabled while you test the new one. Use the new skill’s ID here. Step 5 saves these four fields to this app.</p>
     </section>
     <section hidden>
       <h1>Build the <span id="modelLocale"></span> model</h1>
@@ -65,22 +73,40 @@
       <ol>
         <li>Open your new skill in the developer console. Under <b>Build</b>, select <b id="editorLocale"></b> in the language menu.</li>
         <li>Open <b>Interaction Model → JSON Editor</b>. Upload <b id="modelFile"></b> to replace the starter model.</li>
-        <li>Click <b>Save Model</b>, then <b>Build Model</b>. Wait for a successful build before continuing.</li>
+        <li>Check that <b>invocationName</b> matches the spoken name above. Click <b>Save Model</b>, then <b>Build Model</b>. Wait for <b>Full Build Successful</b>. If it fails, open <b>Build History</b> to see the error.</li>
       </ol>
       <p class="note">Amazon uses the selected console language, not the filename. All five locales share the same English phrases. Amazon builds and real Echo behaviour are unverified for this preview. For another Echo language on the list, add that locale to the same skill and repeat the upload and build for it.</p>
     </section>
     <section hidden>
-      <h1>Route Alexa requests</h1>
-      <p>In your reverse proxy's existing HTTPS server for Home Assistant, add only this exact route. The upstream below assumes NGINX runs on the Supervisor app network.</p>
-      <div id="proxy"></div>
-      <p>For another proxy, map the app's port 8590 privately and substitute its reachable LAN address. The app must also be able to reach Home Assistant at the public address. Reload the proxy once the route validates.</p>
-      <p>In <b>Build → Endpoint → HTTPS</b>, set the default region URL and choose the matching trusted certificate type.</p>
+      <h1>Set the HTTPS endpoint</h1>
+      <p>Alexa sends signed requests to one path on your public Home Assistant address. If you’ve already set up this route, go straight to the Amazon instructions below.</p>
+      <details>
+        <summary>Set up the reverse proxy · NGINX and other proxies</summary>
+        <h2>NGINX Home Assistant SSL proxy app</h2>
+        <ol>
+          <li>Check that your public Home Assistant address opens over HTTPS from outside your network. The notifications app must also be able to reach it.</li>
+          <li>In the NGINX app’s <b>Configuration</b>, enable <b>customize.active</b>. Check <b>customize.default</b>. With the default pattern <code>nginx_proxy_default*.conf</code>, create <code>/share/nginx_proxy_default_alexa_notifications.conf</code> in the actual <b>share</b> folder, for example via Samba. A folder named share inside your configuration directory won’t work.</li>
+          <li>Paste the block below into that file once. If you have a custom pattern, use a matching filename. Keep existing routes intact.</li>
+        </ol>
+        <div id="proxy"></div>
+        <p>Leave the notifications app’s host port disabled. Check the configuration, restart the NGINX app and check its logs. Confirm Home Assistant still opens.</p>
+        <h2>Other proxies</h2>
+        <p>Forward only <b>POST /alexa-notifications</b> to the app’s port <b>8590</b>. For an external proxy, map that port privately and use the app host’s LAN address. Preserve the original body, content type and Amazon signature headers. Keep /auth/ and /api/ routed to Home Assistant. Never expose the private guide on port 8099.</p>
+      </details>
+      <h2>In the Alexa Developer Console</h2>
+      <p>Open <b>Build → Endpoint</b>. Select <b>HTTPS</b> and paste this URL into <b>Default Region</b>, even if your account is in Europe.</p>
       <div id="endpoint"></div>
-      <p class="note">Port 8099 is the private setup guide. Never forward it to the internet.</p>
+      <h2>Which SSL certificate type?</h2>
+      <ul>
+        <li><b>Exact hostname</b> (typical Duck DNS with Let’s Encrypt): select the first option, <b>My development endpoint has a certificate from a trusted certificate authority</b>.</li>
+        <li><b>Wildcard</b>: choose the second option only if a wildcard such as <code>*.example.org</code> covers your hostname. A subdomain alone doesn’t mean wildcard.</li>
+        <li><b>Self-signed</b>: unsuitable for this setup. Home Assistant account linking requires a trusted certificate.</li>
+      </ul>
+      <p>Leave the optional regional URLs and certificate types blank. Click <b>Save</b>.</p>
     </section>
     <section hidden>
-      <h1>Link Home Assistant</h1>
-      <p>In <b>Build → Account Linking</b>, enable account linking and select <b>Auth Code Grant</b>.</p>
+      <h1>Configure account linking</h1>
+      <p>In Amazon’s <b>Build → Tools → Account Linking</b>, enable account linking. Choose <b>Auth Code Grant</b>. You’ll sign in on your phone in step 6.</p>
       <label>Amazon account region
         <select id="region" required aria-describedby="regionHint">
           <option value="">Choose your account region…</option>
@@ -89,22 +115,78 @@
           <option value="https://alexa.amazon.co.jp/">Far East (including Australia, Japan)</option>
         </select>
       </label>
-      <small id="regionHint">Use the region of the Amazon account linked to the Echo. It can differ from the device language. Copy the Client ID including the final slash.</small>
+      <small id="regionHint">Use the region of the Amazon account linked to the Echo, independently of its language. For a UK Amazon account, choose Europe.</small>
       <div id="oauth"></div>
       <div id="client" aria-live="polite"></div>
-      <p>Choose credentials in the request body, scope <b>intent</b>. Enter a newly generated client secret only in Amazon's console. Save the settings. The scope does not restrict the linked account's permissions.</p>
+      <p class="note">Keep the final <b>/</b> on the Client ID. This is Amazon’s regional address, not your Skill ID.</p>
+      <h2>Client Secret</h2>
+      <p>Amazon requires this field, but Home Assistant doesn’t check it. Generate a random value below or use a password manager. Paste it only into Amazon’s <b>Client Secret</b> field. Once saved there, you won’t need to enter it again. If you recreate the skill, generate a new one.</p>
+      <button id="generate">Generate Client Secret</button>
+      <div id="secret"></div>
+      <small>Generated in your browser. This guide never saves or sends it and clears it when you leave this step. Never use your Home Assistant password or access token.</small>
+      <h2>Finish the Amazon form</h2>
+      <dl class="review">
+        <dt>Client Authentication Scheme</dt><dd>Credentials in request body (not HTTP Basic)</dd>
+        <dt>Scope</dt><dd>Add one scope: <code>intent</code></dd>
+        <dt>Domain List</dt><dd>Leave blank</dd>
+        <dt>Default Access Token Expiration Time</dt><dd>Leave blank</dd>
+      </dl>
+      <p>Click <b>Save</b>. The <code>intent</code> scope does not limit the linked account’s permissions.</p>
       <p><a href="https://www.home-assistant.io/integrations/alexa.intent/" target="_blank" rel="noopener noreferrer">Account linking help and other regions ↗</a></p>
     </section>
     <section hidden>
-      <h1>Save and try a question</h1>
-      <div id="config"></div>
+      <h1>Review and apply</h1>
+      <p>Check the Skill ID against <b>View Skill ID</b> and the address against your own Home Assistant sign-in page. Format checks can’t verify ownership.</p>
+      <dl class="review">
+        <dt>Skill ID</dt><dd id="reviewId"></dd>
+        <dt>Home Assistant</dt><dd id="reviewUrl"></dd>
+        <dt>Invocation name</dt><dd id="reviewName"></dd>
+        <dt>Integration</dt><dd id="reviewBackend"></dd>
+      </dl>
+      <p>Saving restarts only the notifications app. Active questions may be interrupted. Keep this page open while the app reconnects.</p>
+      <button class="primary" id="apply">Save configuration &amp; restart app</button>
+      <p id="progress" role="status"></p>
+      <details>
+        <summary>Advanced · Manual YAML configuration</summary>
+        <div id="config"></div>
+        <p>In <b>Settings → Apps → Alexa Actionable Notifications → Configuration → ⋮ → Edit in YAML</b>, paste these settings, save and restart the app. Reopen the guide to check the active configuration.</p>
+      </details>
+    </section>
+    <section hidden>
+      <h1>Link and test your Echo</h1>
+      <dl class="review" id="checks" aria-live="polite">
+        <dt>App listeners</dt><dd id="running"></dd>
+        <dt>Configuration</dt><dd id="configured"></dd>
+        <dt>Alexa endpoint</dt><dd id="signed"></dd>
+        <dt>Account linking</dt><dd id="linked"></dd>
+        <dt>Conversation</dt><dd id="answered"></dd>
+      </dl>
+      <p id="freshness" role="status"></p>
+      <button id="refresh">Refresh checks</button>
+      <p class="note">These checks show activity since the last app start. A signed Alexa request verifies the endpoint. Linking is confirmed when Home Assistant releases a question to the skill. A delivered answer confirms the conversation. Your first test can complete all three.</p>
+      <h2>Enable your development skill</h2>
       <ol>
-        <li>Copy these settings. In <b>Settings → Apps → Alexa Actionable Notifications → Configuration</b>, choose <b>Edit in YAML</b>, paste them and save. Restart the app.</li>
-        <li>Reopen this guide and check for <b>App configured</b>. That confirms local settings only.</li>
-        <li>Enable development testing in the Alexa console. In the Alexa app, enable your development skill and link a Home Assistant administrator account.</li>
-        <li id="trial"></li>
+        <li>In the Alexa Developer Console, open <b>Test</b>. Set skill testing to <b>Development</b>.</li>
+        <li>On your phone, open <b>Alexa → More → Skills &amp; Games → Your Skills → Dev</b>. Choose your new <b>Alexa Actionable Notifications</b> skill. Tap <b>Enable to Use</b> or <b>Settings → Link Account</b> if already enabled.</li>
+        <li>Check the sign-in address, then sign in to Home Assistant as an administrator. Only link to a backend you control: the skill receives that account’s permissions. Wait for Alexa’s linking confirmation.</li>
       </ol>
-      <p class="note">Use a test question with no device actions. Verify the reply, then repeat with whispering enabled.</p>
+      <h2>Try a question</h2>
+      <p>Start in Home Assistant. Simply opening the skill by voice won’t create a question.</p>
+      <div id="trial">
+        <ol>
+          <li>In another tab, open <b>Developer Tools → Actions → Alexa Actionable Notifications: Ask and wait for a choice</b>.</li>
+          <li>Select your integration and Echo. Enter <b>What would you like to drink?</b> and paste this list in <b>Options</b>.</li>
+        </ol>
+        <div id="choices"></div>
+        <p>Leave whispering off and click <b>Perform action</b>. Answer <b>coffee</b>. Look for <code>status: answered</code> and <code>option_id: coffee</code> in the response. Repeat with <b>Whisper</b> enabled and listen for a quieter question.</p>
+      </div>
+      <p id="otherTrial" hidden>Send a harmless question from the selected integration, check the response there, then repeat with whispering enabled.</p>
+      <details>
+        <summary>Still waiting for a check?</summary>
+        <p><b>No signed request:</b> check the Echo language, build result, invocation name, Skill ID, HTTPS route and certificate. Opening the endpoint in a browser isn’t a valid test.</p>
+        <p><b>No question claimed:</b> check the linked account, selected integration and whether the app can reach the public Home Assistant address. Start a fresh question.</p>
+        <p><b>No answer:</b> reply before the question times out. A cancellation or silence doesn’t count.</p>
+      </details>
     </section>
     <footer><button id="back">← Back</button><button id="next" class="primary">Next →</button></footer>
   </article>

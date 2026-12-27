@@ -4,12 +4,12 @@ from ask_sdk_core.skill_builder import SkillBuilder
 import correlated
 
 
-def build_handler(skill_id, ha_url, domain):
+def build_handler(skill_id, ha_url, domain, observe=None):
     if not skill_id.strip():
         raise ValueError("Configure the Alexa skill ID")
 
     def client(hi):
-        return correlated.Client(hi, ha_url, domain)
+        return correlated.Client(hi, ha_url, domain, observe=observe)
 
     builder = SkillBuilder()
     builder.skill_id = skill_id

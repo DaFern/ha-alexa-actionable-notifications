@@ -18,6 +18,7 @@ from dialogue import ROOT, OfferRegistry, correlated
 
 sys.path.insert(0, str(ROOT.parent / "alexa/app"))
 import server
+import self_config
 import verification
 
 SKILL = "amzn1.ask.skill.test"
@@ -75,8 +76,9 @@ class App(unittest.TestCase):
         thread = Thread(target=http.run, daemon=True)
         thread.start()
         self.addCleanup(thread.join, 1)
-        self.addCleanup(http.task_dispatcher.shutdown)
         self.addCleanup(http.close)
+        # LIFO: finish worker callbacks before closing their wakeup pipe.
+        self.addCleanup(http.task_dispatcher.shutdown)
         return http.effective_port
 
     def send(self, port, method="POST", path=server.PUBLIC_PATH, body=b"", **headers):
@@ -111,9 +113,13 @@ class App(unittest.TestCase):
             events.append(registry.complete(offer, owner="owner", **body))
             return {"status": "delivered"}
 
-        port = self.listen(server.public_app(dict(VALUES, backend="music_assistant_chapters")))
+        evidence = set()
+        port = self.listen(server.public_app(dict(VALUES, backend="music_assistant_chapters"), evidence.add))
         with patch.object(correlated.Client, "call", call):
+            self.assertEqual(self.send(port, body=b"{}")[0], 400)
+            self.assertFalse(evidence)
             status, raw = self.submit(port)
+            self.assertEqual(evidence, {"signed", "linked"})
             self.assertEqual(status, 200)
             self.assertNotIn(b"offline-only", raw)
             first = json.loads(raw)
@@ -121,11 +127,28 @@ class App(unittest.TestCase):
             self.event["session"].update(new=False, attributes=first["sessionAttributes"])
             self.event["request"].update(requestId="reply", intent={"name": "AMAZON.YesIntent"})
             status, raw = self.submit(port)
+            self.assertEqual(evidence, {"signed", "linked", "answered"})
             self.assertEqual(status, 200)
             self.assertTrue(json.loads(raw)["response"]["shouldEndSession"])
             self.assertEqual(self.submit(port), (400, b""))
         self.assertEqual([event["event_response"] for event in events], ["ResponseYes"])
         self.download.assert_called_once_with(CERT)
+
+    def test_cancelled_is_not_an_answer(self):
+        evidence = set()
+        port = self.listen(server.public_app(VALUES, evidence.add))
+        registry = OfferRegistry()
+        token = registry.publish("entry", "media_player.mock", "Ready?", "demo")
+        self.event["request"]["intent"]["slots"]["OfferToken"] = {"name": "OfferToken", "value": token}
+        with patch.object(correlated.Client, "call", side_effect=[
+                {"packet": {"text": "Ready?", "event": "demo"}, "expires_in": 30},
+                {"status": "delivered"}]) as call:
+            first = json.loads(self.submit(port)[1])
+            self.event["session"].update(new=False, attributes=first["sessionAttributes"])
+            self.event["request"].update(requestId="cancel", intent={"name": "AMAZON.CancelIntent"})
+            self.assertEqual(self.submit(port)[0], 200)
+            self.assertEqual(call.call_count, 2)
+            self.assertEqual(evidence, {"signed", "linked"})
 
     def test_reject_unverified_requests_before_dispatch(self):
         with patch.object(server, "build_handler") as builder:
@@ -186,3 +209,94 @@ class App(unittest.TestCase):
                            ("ha_url", "https://user@example.org"), ("invocation_name", "not  valid")):
             with self.subTest(key=key):
                 self.assertFalse(server.configured({**VALUES, key: value}))
+
+
+class Wizard(unittest.TestCase):
+    listen = App.listen
+    send = App.send
+
+    def setUp(self):
+        self.initial = server.settings({})
+        self.controller = self_config.SelfConfig(self.initial)
+        self.port = self.listen(server.ingress_app(self.initial, "app", lambda: True, self.controller))
+        self.request = self.enterContext(patch.object(self_config, "_request"))
+        self.timer = self.enterContext(patch.object(self_config.threading, "Timer"))
+        self.enterContext(patch.object(server, "SUPERVISOR", "127.0.0.1"))
+        self.boot = json.loads(self.send(self.port, "GET", "/settings.json")[1])["boot"]
+
+    def apply(self, options=VALUES, **headers):
+        return self.send(self.port, path="/apply", body=json.dumps(options).encode(),
+                         **{"X-Setup-Boot": self.boot, **headers})
+
+    def test_private_boot_bound_writes_only(self):
+        public = self.listen(server.public_app(VALUES))
+        self.assertEqual(self.send(public, path="/apply", body=b"{}")[0], 404)
+        with patch.object(server, "SUPERVISOR", "192.0.2.1"):
+            self.assertEqual(self.apply(**{"X-Forwarded-For": "192.0.2.1"})[0], 403)
+        self.assertEqual(self.send(self.port, path="/apply", body=b"{}")[0], 403)
+        self.assertEqual(self.apply(**{"X-Setup-Boot": "stale"})[0], 403)
+        self.assertEqual(self.apply(**{"Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertEqual(self.apply(**{"Content-Type": "text/plain"})[0], 400)
+        for invalid in [[], {}, dict(VALUES, ha_url="http://example.org"),
+                        dict(VALUES, skill_id=None), dict(VALUES, backend="unexpected"),
+                        dict(VALUES, extra="unexpected"), dict(VALUES, invocation_name="a" * 5000)]:
+            self.assertEqual(self.apply(invalid)[0], 400)
+        self.request.assert_not_called()
+        self.timer.assert_not_called()
+
+    def test_save_readback_then_single_restart(self):
+        self.request.side_effect = [self.initial, {}, VALUES, {}]
+        self.assertEqual(json.loads(self.apply()[1]), {"state": "restarting"})
+        self.assertEqual(json.loads(self.apply()[1]), {"state": "restarting"})
+        self.timer.assert_called_once()
+        self.timer.return_value.start.assert_called_once()
+        self.timer.call_args.args[1]()
+        self.assertEqual([c.args for c in self.request.call_args_list], [
+            ("GET", "options/config"), ("POST", "options", {"options": VALUES}),
+            ("GET", "options/config"), ("POST", "restart")])
+        current = json.loads(self.send(self.port, "GET", "/settings.json")[1])
+        self.assertFalse(current["configured"])
+        self.assertEqual(current["apply_state"], "restarting")
+        new = self.listen(server.ingress_app(VALUES, "app", lambda: True,
+                                            self_config.SelfConfig(VALUES), {"signed"}))
+        fresh = json.loads(self.send(new, "GET", "/settings.json")[1])
+        self.assertNotEqual(fresh["boot"], self.boot)
+        self.assertTrue(fresh["configured"] and fresh["running"])
+        self.assertEqual(fresh["options"], VALUES)
+        self.assertEqual(fresh["evidence"], ["signed"])
+
+    def test_pending_external_edits_preserved(self):
+        self.request.return_value = dict(self.initial, invocation_name="other setup")
+        self.assertEqual(json.loads(self.apply()[1]), {"state": "conflict"})
+        self.request.assert_called_once_with("GET", "options/config")
+        self.timer.assert_not_called()
+
+    def test_unconfirmed_save_never_restarted_or_replayed(self):
+        for failure in [[self.initial, TimeoutError()], [self.initial, {}, self.initial]]:
+            controller = self_config.SelfConfig(self.initial)
+            self.request.reset_mock()
+            self.request.side_effect = failure
+            self.assertEqual(controller.apply(VALUES), "unconfirmed")
+            self.assertEqual(controller.apply(VALUES), "unconfirmed")
+            self.assertEqual(self.request.call_count, len(failure))
+        self.timer.assert_not_called()
+
+
+class SupervisorTransport(unittest.TestCase):
+    def test_self_api_transport(self):
+        with patch.dict(self_config.os.environ, {"SUPERVISOR_TOKEN": "fixture"}, clear=True), \
+                patch.object(self_config, "HTTPConnection") as connection:
+            http = connection.return_value
+            response = http.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"result":"ok","data":{}}'
+            self_config._request("POST", "options", {"options": VALUES})
+            connection.assert_called_once_with("supervisor", timeout=8)
+            method, path, body, headers = http.request.call_args.args
+            self.assertEqual((method, path), ("POST", "/addons/self/options"))
+            self.assertEqual(json.loads(body), {"options": VALUES})
+            self.assertIn("Authorization", headers)
+            response.status = 302
+            with self.assertRaises(ValueError):
+                self_config._request("POST", "restart")
+            self.assertEqual(http.request.call_count, 2)

@@ -48,7 +48,7 @@ def identity(hi):
 class Client:
     """A fresh client for each request; credentials never enter session attrs."""
 
-    def __init__(self, hi, url, domain):
+    def __init__(self, hi, url, domain, observe=None):
         if domain not in {"alexa_actionable_notifications", "adventures", "music_assistant_chapters"}:
             raise ValueError("Unknown notification backend")
         origin = urlsplit(url)
@@ -56,6 +56,7 @@ class Client:
                 or origin.path not in ("", "/") or origin.query or origin.fragment):
             raise ValueError("Expected the HTTPS origin of Home Assistant")
         self.hi = hi
+        self.observe = observe
         self.endpoint = f"https://{origin.netloc}/api/services/{domain}/"
         self.token = utils.get_account_linking_access_token(hi)
         if not self.token:
@@ -80,10 +81,13 @@ class Client:
         return result
 
     def claim(self, token):
-        return self.call("claim_actionable_offer", dict(
+        result = self.call("claim_actionable_offer", dict(
             offer_id=token, request=self.hi.request_envelope.request.request_id,
             **identity(self.hi),
         ))
+        if self.observe and isinstance(result.get("packet"), dict):
+            self.observe("linked")
+        return result
 
     def post_ha_event(self, response, response_type, **kwargs):
         attrs = self.hi.attributes_manager.session_attributes
@@ -101,6 +105,8 @@ class Client:
         result = self.call("reply_actionable_offer", body)
         if result.get("status") != "delivered":
             raise ValueError("Reply rejected")
+        if self.observe and response_type != "ResponseNone":
+            self.observe("answered")
         return "Okay"
 
 

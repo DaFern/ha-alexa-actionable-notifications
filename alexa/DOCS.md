@@ -27,12 +27,18 @@ registration and account linking. Use a private development skill.
    your machine; the first install needs internet access and can take a few minutes.
 3. Start the app with its defaults. Choose **Open Web UI**. The guide works
    before setup; the Alexa route returns HTTP 503 until configured.
-4. Follow the five steps. The guide generates an English model, endpoint,
-   NGINX snippet, account linking URLs and app settings. You save the model
-   and skill settings in the [Alexa Developer Console](https://developer.amazon.com/alexa/console/ask).
-   Copy the generated app settings into **Configuration → Edit in YAML**,
-   save and restart the app. In-progress edits are lost if you close the guide.
-5. Reopen the guide to check the saved settings. Enable **Start on boot** and
+4. Follow the six steps. Keep the guide open while saving the model, endpoint
+   and account linking settings in the [Alexa Developer Console](https://developer.amazon.com/alexa/console/ask).
+   Closing the guide discards unsaved edits. On local HTTP the browser may
+   block automatic copying. If prompted, use Ctrl+C, ⌘C or the touch Copy menu.
+5. Review the four settings in step 5, then click **Save configuration & restart
+   app**. This interrupts active questions, not Home Assistant Core. Keep the
+   guide open. It checks for a new app process with the same settings and
+   a running listener before moving to step 6. If confirmation fails, inspect
+   **Settings → Apps → Alexa Actionable Notifications → Configuration** before
+   retrying. If necessary use **Advanced** to copy the settings into **Edit in
+   YAML**, save, restart the app and reopen the guide.
+6. Follow the linking and testing steps below. Enable **Start on boot** and
    **Watchdog** if desired. The watchdog checks the local listeners, not Alexa.
 
 ## Create the skill and build the model
@@ -69,13 +75,27 @@ integration. The sending action controls whispering for each question.
 Forward exactly `POST /alexa-notifications` to the app on **8590**, preserving
 the raw body, `Content-Type`, `Signature-256` and `SignatureCertChainUrl`.
 Keep `/auth/authorize`, `/auth/token` and `/api/` pointing at Home Assistant.
-Never expose the guide on **8099**. No Supervisor API access is needed.
+Never expose the guide on **8099**. Only administrator ingress accepts setup
+writes. The app uses Supervisor's self API to check, save and read back its
+own settings and request its own restart. It needs no manager role. The check
+for pending edits is best effort; avoid editing Configuration simultaneously.
 
 For NGINX on the Supervisor network, copy the guide's `location` block into
 the existing Home Assistant HTTPS `server` block. It uses the app's internal
 hostname. Leave the host port disabled. Check name resolution and validate
 the NGINX configuration before reloading. If the proxy starts before the app
 or caches an old address, check its DNS settings.
+
+For the NGINX Home Assistant SSL proxy app, enable `customize.active`. With
+the default `customize.default` pattern, put the block in
+`/share/nginx_proxy_default_alexa_notifications.conf` on the **share** volume,
+not a subfolder of the Home Assistant configuration directory.
+
+In Amazon's **Build → Endpoint → HTTPS**, paste the generated URL into
+**Default Region**. For a trusted certificate issued to the exact hostname
+(such as a typical Duck DNS / Let's Encrypt installation), choose the first
+trusted certificate authority option. Choose wildcard only for a wildcard
+certificate. Leave optional regions blank and click **Save**.
 
 For a separate reverse proxy, map container port 8590 to a private host port
 in the app's Network settings. Point the proxy at that host and port over a
@@ -95,13 +115,23 @@ neither is an app configuration key. The linked account needs administrator righ
 for these actions. Only link to a backend you control. No long-lived access
 token or client secret belongs in the app configuration.
 
+Amazon requires a Client Secret but Home Assistant doesn't validate it. Generate
+one in step 4 and copy it to Amazon before leaving the step. It is generated
+locally, never submitted to the app and not needed again once saved in Amazon.
+Select **Auth Code Grant**, **Credentials in request body**, and scope `intent`.
+Leave Domain List and Default Access Token Expiration Time blank. Save.
+
 - **App configured** confirms only local settings. An unsigned JSON POST
   containing `{}` should return **400**. A **502** usually means the proxy
   cannot reach the app. A normal browser GET is not a valid skill request.
 - Enable **Development** testing, then enable and link the skill in the Alexa
   mobile app. Start a [test question](https://github.com/DaFern/ha-alexa-actionable-notifications#try-a-question)
   from Home Assistant. Opening the skill by voice alone has no pending question.
-  Check the answer, then repeat with `whisper: true`.
+  Check the answer, then repeat with `whisper: true`. Click **Refresh checks**
+  in step 6. Indicators record a verified signed request, an authenticated
+  question claim and a delivered answer since app startup. These are historical
+  milestones, not continuous health checks. Only flags are kept for the guide,
+  and they reset on restart.
 - If no question plays, check the invocation name, locale, model build, skill
   ID, clock and account link. If the question is unavailable, also check the
   backend and the app's ability to reach `ha_url`.

@@ -9,7 +9,7 @@ app** and **English Alexa interaction model**. Host the skill on Home
 Assistant OS, or use the same skill code on AWS Lambda. Each household creates
 its own development skill in the Alexa Developer Console.
 
-**0.1.1 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
+**App 0.1.2 preview · Integration 0.1.1:** The protocol, signed HTTP requests and Alexa SDK have offline
 tests. Verify the model build and an Echo conversation for your locale.
 Version 0.1.0 accepts UK English only. The five-locale guide and handler
 must be used together for other English locales.
@@ -31,7 +31,9 @@ must be used together for other English locales.
    - **[Home Assistant app](alexa/DOCS.md)** (amd64 or aarch64): add
      `https://github.com/DaFern/ha-alexa-actionable-notifications` as an app
      repository, install and start the app, then select **Open Web UI** for
-     guided setup. Requires a public HTTPS reverse proxy you can configure.
+      guided setup. Requires a public HTTPS reverse proxy you can configure.
+      The admin guide can save the app's own settings, restart it and show
+      evidence from an Alexa conversation. Manual YAML is under **Advanced**.
    - **[AWS Lambda](alexa/README.md)**: use this if you cannot route a custom
      HTTPS path to the app. Lambda still needs HTTPS access to Home Assistant.
 
