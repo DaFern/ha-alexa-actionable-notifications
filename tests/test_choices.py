@@ -1,6 +1,9 @@
 import json
 import unittest
+from unittest.mock import patch
 from dialogue import Dialogue, ROOT, EVENT
+from ask_sdk_core.serialize import DefaultSerializer
+from ask_sdk_model import Slot
 from bridge.actionable_offers import OfferError
 from bridge.spoken_choice_contract import match_event
 import spoken_choices as skill
@@ -9,6 +12,16 @@ DRINKS = [dict(id="tea", label="Tea", synonyms=["a cuppa", "a cup of tea"]),
           dict(id="coffee", label="Coffee", synonyms=["a coffee"])]
 STORY = [dict(id="ride", label="Fly with Santa", synonyms=["fly", "go with Father Christmas"]),
          dict(id="cuddle", label="Stay with me", synonyms=["stay here", "stay"])]
+NAPPY = [dict(id="wet", label="wet"), dict(id="dirty", label="dirty"),
+         dict(id="both", label="mixed", synonyms=["wet and dirty", "dirty and wet"])]
+
+
+def suggestions(*names):
+    return {"resolutionsPerAuthority": [{
+        "authority": "amzn1.er-authority.echo-sdk.dynamic.Selections",
+        "status": {"code": "ER_SUCCESS_MATCH"},
+        "values": [{"value": {"name": name}} for name in names],
+    }]}
 
 
 class Regression(unittest.TestCase):
@@ -50,6 +63,46 @@ class Regression(unittest.TestCase):
         self.assertIsNone(skill.resolve("tea", ["Coffee"], DRINKS))
         self.assertIsNone(skill.resolve("tea", ["Old label"], DRINKS))
         self.assertEqual(skill.resolve(None, ["Tea"], DRINKS)["id"], "tea")
+
+    def nappy_turn(self, **fields):
+        slot = DefaultSerializer().deserialize(json.dumps(dict(name="Selections", **fields)), Slot)
+        d = Dialogue()
+        d.open("Was the nappy wet, dirty or mixed?", options=NAPPY, read_options=False)
+        with patch("dialogue.Slot", return_value=slot):
+            reply = d.turn("Select", Selections=slot.value)
+        return d, reply
+
+    def test_wet_exact_answer(self):
+        for fields in [
+            {"value": "wet", "resolutions": suggestions("mixed", "wet")},
+            {"slotValue": {"type": "Simple", "value": "wet"}},
+            {"value": "Wet.", "slotValue": {"type": "Simple", "value": "wet",
+                                             "resolutions": suggestions("wet", "mixed")}},
+        ]:
+            with self.subTest(fields=fields):
+                d, reply = self.nappy_turn(**fields)
+                self.assertTrue(reply.should_end_session)
+                event, = d.events
+                self.assertEqual(match_event(event, EVENT, d.offer, NAPPY)["option_id"], "wet")
+
+    def test_wet_requires_unambiguous_evidence(self):
+        for fields in [
+            {"value": "wet", "resolutions": suggestions("dirty", "mixed")},
+            {"value": "wet", "resolutions": suggestions("wet", "stale")},
+            {"value": "wet", "slotValue": {"type": "Simple", "value": "dirty"}},
+            {"value": "wet", "resolutions": suggestions("wet"),
+             "slotValue": {"type": "Simple", "value": "wet", "resolutions": suggestions("dirty")}},
+            {"value": "wet", "slotValue": {"type": "List", "values": [
+                {"type": "Simple", "value": "wet"}, {"type": "Simple", "value": "dirty"}]}},
+            {"value": "not wet", "resolutions": suggestions("wet", "mixed")},
+            {"value": "wet or dirty", "resolutions": suggestions("wet", "dirty")},
+            {"value": "wet please", "resolutions": suggestions("wet", "mixed")},
+            {"resolutions": suggestions("wet", "mixed")},
+        ]:
+            with self.subTest(fields=fields):
+                d, reply = self.nappy_turn(**fields)
+                self.assertFalse(reply.should_end_session)
+                self.assertFalse(d.events)
 
     def test_clarification(self):
         self.d.open("Which?", options=DRINKS)

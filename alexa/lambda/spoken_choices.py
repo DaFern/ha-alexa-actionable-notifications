@@ -6,7 +6,7 @@ import time
 from xml.sax.saxutils import escape
 
 import ask_sdk_core.utils as utils
-from ask_sdk_model import SessionEndedReason
+from ask_sdk_model import SessionEndedReason, SimpleSlotValue
 from ask_sdk_model.dialog import DynamicEntitiesDirective
 from ask_sdk_model.er.dynamic import EntityListItem, EntityValueAndSynonyms, UpdateBehavior
 
@@ -106,7 +106,7 @@ def resolve(raw, dynamic, options, *, dialogue=False):
     if len(labels) != len(options):
         return None
     evidence = {labels.get(spoken(name)) for name in dynamic}
-    if None in evidence or len(evidence) > 1:
+    if None in evidence or (len(evidence) > 1 and dialogue):
         return None
     text = spoken(raw)
     if dialogue or intent_options(options) or any(o["id"] == "accept_polite_refusal" for o in options):
@@ -135,12 +135,34 @@ def resolve(raw, dynamic, options, *, dialogue=False):
         hits = {key for phrase, key in phrases if phrase in forms}
         if len(hits) != 1:
             return None
+        # Alexa can suggest several options when their phrases overlap. Only
+        # the exact spoken phrase can break that tie, never a partial match.
+        if len(evidence) > 1 and hits <= evidence and any(p == text for p, _ in phrases):
+            return next(o for o in options if o["id"] in hits)
         evidence.update(hits)
     elif raw is not None:
         return None
     if len(evidence) == 1:
         return next(o for o in options if o["id"] in evidence)
     return None
+
+
+def resolve_slot(slot, options):
+    """Read both ASK single-value formats; don't combine contradictory suggestions."""
+    nested = getattr(slot, "slot_value", None)
+    if nested is None:
+        return resolve(slot.value, choices.dynamic_names(slot), options)
+    if not isinstance(nested, SimpleSlotValue):
+        return None
+    if (slot.value is not None and nested.value is not None
+            and spoken(slot.value) != spoken(nested.value)):
+        return None
+    raw = slot.value if slot.value is not None else nested.value
+    outer, inner = choices.dynamic_names(slot), choices.dynamic_names(nested)
+    result = resolve(raw, outer or inner, options)
+    if outer and inner and resolve(raw, inner, options) != result:
+        return None
+    return result
 
 
 def selected(hi, options):
@@ -154,7 +176,7 @@ def selected(hi, options):
         slot = utils.get_slot(hi, "Selections")
         if slot is None:
             return None
-        return resolve(slot.value, choices.dynamic_names(slot), options)
+        return resolve_slot(slot, options)
     label = choices.ordinal_title(hi, [o["label"] for o in options])
     return next((o for o in options if o["label"] == label), None)
 
