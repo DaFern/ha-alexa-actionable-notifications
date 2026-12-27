@@ -20,7 +20,8 @@ def registry(hass):
 
 async def async_send_offer(hass, entry, *, text, event_id, alexa_device,
                            choices=None, ttl=90, context=None, on_publish=None, options=None,
-                           read_options=True, dialogue=None, whisper=False, confirmation=None):
+                           read_options=True, dialogue=None, whisper=False, confirmation=None,
+                           on_reply=None):
     """Shared implementation for generic callers and the listen-first broker."""
     name = invocation_name(entry.data[CONF_INVOCATION])
     record = entity_registry.async_get(hass).async_get(alexa_device)
@@ -32,7 +33,7 @@ async def async_send_offer(hass, entry, *, text, event_id, alexa_device,
     store = registry(hass)
     token = store.publish(entry.entry_id, alexa_device, text, event_id, choices, ttl,
                           options=options, read_options=read_options, dialogue=dialogue,
-                          whisper=whisper, confirmation=confirmation)
+                          whisper=whisper, confirmation=confirmation, on_reply=on_reply)
     try:
         if on_publish is not None:
             on_publish(token)

@@ -85,6 +85,7 @@ class Offer:
     confirmation: Confirmation | None = None
     proposal: dict | None = None
     turn_seconds: float = 0
+    on_reply: Callable[[dict], None] | None = None
 
 
 class OfferRegistry:
@@ -101,7 +102,8 @@ class OfferRegistry:
         return now
 
     def publish(self, entry_id, target, text, event_id, choices=None, ttl=90, *,
-                options=None, read_options=True, dialogue=None, whisper=False, confirmation=None):
+                options=None, read_options=True, dialogue=None, whisper=False, confirmation=None,
+                on_reply=None):
         if self.closed:
             raise OfferError("Notification transport is stopping")
         if type(whisper) is not bool:
@@ -136,7 +138,7 @@ class OfferRegistry:
             if previous.target == target and previous.phase in ("pending", "claimed"):
                 previous.phase = "revoked"
         self.offers[token] = Offer(entry_id, target, packet, now + ttl, whisper=whisper,
-                                   confirmation=confirmation, turn_seconds=ttl)
+                                   confirmation=confirmation, turn_seconds=ttl, on_reply=on_reply)
         return token
 
     def _get(self, token, phase):
@@ -271,11 +273,14 @@ class OfferRegistry:
             event["event_person_id"] = person
         # Retire BEFORE event dispatch. No second completion/event can pass.
         offer.phase = "completed"
+        if offer.on_reply is not None and emit:
+            # Only the authenticated completion of this offer can satisfy a waiting question.
+            offer.on_reply(event)
         return event if emit else None
 
     def revoke(self, token):
         offer = self.offers.get(token)
-        if offer is not None and offer.confirmation is not None:
+        if offer is not None and (offer.confirmation is not None or offer.on_reply is not None):
             # Release the caller's future and timer immediately on exit.
             del self.offers[token]
             return

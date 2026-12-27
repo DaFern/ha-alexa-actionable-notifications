@@ -11,7 +11,7 @@ from homeassistant.core import SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, service
 
-from .bridge.actionable_offers import PRIVATE_PUBLISHED, Confirmation, OfferError
+from .bridge.actionable_offers import PRIVATE_PUBLISHED, Confirmation, OfferError, make_packet as question_packet
 from .const import DOMAIN
 from .services_transport import async_send_offer, registry
 from .bridge.spoken_choice_contract import ChoiceError, make_packet, match_event
@@ -45,12 +45,20 @@ def async_setup_spoken_services(hass):
         target = call.data["alexa_device"]
         event_id = "cb" + secrets.token_hex(8)
         confirmed = call.service == "ask_confirmed_answer"
+        question = call.service == "ask_question"
+        choices = call.data.get("choices")
+        required = call.data.get("require_on")
+        player = call.data.get("cancel_on_playback")
+        watch_title = call.data.get("cancel_on_title_change", False)
         if not confirmed:
             try:
-                packet = make_packet(call.data["text"], event_id, call.data["options"],
-                                     read_options=call.data["read_options"],
-                                     dialogue=call.data.get("dialogue"))
-            except ChoiceError as err:
+                if question:
+                    packet = question_packet(call.data["text"], event_id, choices)
+                else:
+                    packet = make_packet(call.data["text"], event_id, call.data["options"],
+                                         read_options=call.data["read_options"],
+                                         dialogue=call.data.get("dialogue"))
+            except (ChoiceError, OfferError) as err:
                 raise ServiceValidationError(str(err)) from None
         pending = hass.data.setdefault(PENDING, {})
         key = (entry.entry_id, target)
@@ -73,6 +81,22 @@ def async_setup_spoken_services(hass):
             if not future.done():
                 future.set_result({"status": "cancelled", "reason": reason, "event_id": event_id})
 
+        def on_reply(event):
+            if future.done() or event["event_id"] != event_id:
+                return
+            kind, value = event["event_response_type"], event["event_response"]
+            if kind == "ResponseNone":
+                cancel(event.get("event_status", "response_none"))
+                return
+            result = {"status": "answered", "event_id": event_id,
+                      "event_response_type": kind, "event_response": value}
+            if choices is not None and kind == "ResponseSelect" and value in packet["choices"]:
+                result["choice_index"] = packet["choices"].index(value)
+            elif choices is not None or kind not in ("ResponseYes", "ResponseNo") or kind != value:
+                cancel("invalid_answer")
+                return
+            future.set_result(result)
+
         @callback
         def on_offer(event):
             if event.data.get("target") == target and event.data.get("event_id") != event_id:
@@ -80,10 +104,16 @@ def async_setup_spoken_services(hass):
 
         @callback
         def on_state(event):
-            if event.data.get("entity_id") == target:
-                state = event.data.get("new_state")
+            entity, state = event.data.get("entity_id"), event.data.get("new_state")
+            if required and entity == required and (state is None or state.state != "on"):
+                cancel("requirement_lost")
+            if player and entity == player and state is not None and state.state == "playing":
+                cancel("other_playback")
+            if entity == target:
                 if state is None or state.state in {"unknown", "unavailable"}:
                     cancel("speaker_unavailable")
+                elif watch_title and state.attributes.get("media_title") != initial_title:
+                    cancel("other_playback")
 
         def quiet():
             return call.data["whisper"] or any(
@@ -105,17 +135,29 @@ def async_setup_spoken_services(hass):
         flow = Confirmation(call.data["confirmation"], quiet, restart_timer, deliver) if confirmed else None
         unsubs = []
         try:
-            if not confirmed:
+            if not confirmed and not question:
                 unsubs.append(hass.bus.async_listen("alexa_actionable_notification", on_answer))
             unsubs.append(hass.bus.async_listen(PRIVATE_PUBLISHED, on_offer))
             unsubs.append(hass.bus.async_listen("state_changed", on_state))
+            if question:
+                speaker = hass.states.get(target)
+                if speaker is None or speaker.state in {"unknown", "unavailable"}:
+                    cancel("speaker_unavailable")
+                elif required and not hass.states.is_state(required, "on"):
+                    cancel("requirement_lost")
+                elif player and hass.states.is_state(player, "playing"):
+                    cancel("other_playback")
+                if future.done():
+                    return future.result()
+                initial_title = speaker.attributes.get("media_title")
             async with timer:
                 await async_send_offer(
                     hass, entry, text=call.data["text"], event_id=event_id,
+                    choices=choices, on_reply=on_reply if question else None,
                     alexa_device=target, options=call.data.get("options"),
                     read_options=call.data.get("read_options", False),
                     dialogue=call.data.get("dialogue"), whisper=quiet(), confirmation=flow,
-                    ttl=seconds if confirmed else seconds + 10, context=call.context,
+                    ttl=seconds if confirmed or question else seconds + 10, context=call.context,
                     on_publish=lambda token: owned.update(offer_id=token),
                 )
                 return await future
@@ -123,9 +165,10 @@ def async_setup_spoken_services(hass):
             return {"status": "timeout", "event_id": event_id}
         except asyncio.CancelledError:
             raise
-        except OfferError:
-            return {"status": "launch_failed", "event_id": event_id}
         except Exception:
+            # A playback change or reply may have won while launch was in flight.
+            if question and future.done() and not future.cancelled():
+                return future.result()
             return {"status": "launch_failed", "event_id": event_id}
         finally:
             for unsubscribe in reversed(unsubs):
@@ -147,6 +190,18 @@ def async_setup_spoken_services(hass):
         probatio.Required("label"): cv.string,
         probatio.Optional("synonyms"): [cv.string],
     }]
+    service.async_register_admin_service(
+        hass, DOMAIN, "ask_question", ask,
+        schema=probatio.Schema({
+            **common,
+            probatio.Optional("choices"): probatio.All([cv.string], probatio.Length(min=1, max=5)),
+            probatio.Optional("require_on"): cv.entity_id,
+            probatio.Optional("cancel_on_playback"): cv.entity_id,
+            probatio.Optional("cancel_on_title_change", default=False): cv.boolean,
+            probatio.Optional("timeout", default=35): finite_timeout,
+        }),
+        supports_response=SupportsResponse.ONLY,
+    )
     service.async_register_admin_service(
         hass, DOMAIN, "ask_confirmed_answer", ask,
         schema=probatio.Schema({

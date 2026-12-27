@@ -33,6 +33,48 @@ send_actionable_notification:
     choices:
       selector:
         object:
+ask_question:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: alexa_actionable_notifications
+    alexa_device:
+      required: true
+      selector:
+        entity:
+          integration: alexa_media
+          domain: media_player
+    text:
+      required: true
+      selector:
+        text:
+    choices:
+      selector:
+        object:
+    require_on:
+      selector:
+        entity:
+    cancel_on_playback:
+      selector:
+        entity:
+          domain: media_player
+    cancel_on_title_change:
+      default: false
+      selector:
+        boolean:
+    whisper:
+      default: false
+      selector:
+        boolean:
+    timeout:
+      default: 35
+      selector:
+        number:
+          min: 1
+          max: 90
+          unit_of_measurement: "s"
 ask_spoken_choice:
   fields:
     config_entry_id:

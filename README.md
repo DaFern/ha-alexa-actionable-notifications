@@ -9,7 +9,7 @@ app** and **English Alexa interaction model**. Host the skill on Home
 Assistant OS, or use the same skill code on AWS Lambda. Each household creates
 its own development skill in the Alexa Developer Console.
 
-**App and integration 0.1.3 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
+**App 0.1.3 and integration 0.1.4 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
 tests. Verify the model build and an Echo conversation for your locale.
 Version 0.1.0 accepts UK English only. The five-locale guide and handler
 must be used together for other English locales.
@@ -118,6 +118,35 @@ no decision. With `retry_only: true`, yes/no mappings apply only after
 clarification. An initial refusal cannot become acceptance on retry. Two
 unresolved answers end the exchange. For ordinary v2 menus, a pair of IDs
 `accept_yes_intent` and `accept_no_intent` opts in to direct yes/no answers.
+
+### Wait for yes or no, or a book title
+
+Integration 0.1.4 works with the existing 0.1.3 skill. `ask_question` starts
+listening before launch and accepts only the reply to its own offer.
+
+```yaml
+action: alexa_actionable_notifications.ask_question
+data:
+  config_entry_id: "REPLACE_WITH_ENTRY_ID"
+  alexa_device: media_player.example_echo
+  text: "Would you like a story?"
+  require_on: input_boolean.story_time
+  cancel_on_playback: media_player.example_music_player
+  cancel_on_title_change: true
+  timeout: 35
+response_variable: answer
+```
+
+Only act on `status: answered`. Check `event_response` for `ResponseYes`
+or `ResponseNo`. To ask for a book instead, supply `choices` with one to
+five distinct titles. A valid selection returns `event_response_type:
+ResponseSelect`, the original title in `event_response` and a zero-based
+`choice_index`.
+
+The three optional guards cancel if the required entity isn't on, the
+other player is playing, or the Echo's title changes. Loss of the Echo,
+a superseding offer or an explicit non-answer also cancels the question.
+`cancelled`, `busy`, `timeout` and `launch_failed` are never a “no”.
 
 ### Receive events instead
 
