@@ -14,21 +14,47 @@
       <div id="status" role="status">Loading app settings…</div></div>
   </header>
   <nav aria-label="Setup steps">
-    <button>1 · Skill</button><button>2 · Model</button><button>3 · Endpoint</button>
-    <button>4 · Link</button><button>5 · Apply</button><button>6 · Test</button>
+    <button>1 · Prepare</button><button>2 · Skill</button><button>3 · Model</button><button>4 · Endpoint</button>
+    <button>5 · Link</button><button>6 · Apply</button><button>7 · Test</button>
   </nav>
   <article hidden>
     <section>
+      <h1>Prepare Home Assistant</h1>
+      <p>This app hosts the Alexa skill. Before creating it, connect your Echo and set up the integration that sends questions.</p>
+      <div id="prerequisites">
+        <div class="requirement">
+          <h2>Alexa Media Player</h2>
+          <strong id="mediaStatus">Checking…</strong>
+          <p id="accountStatus"></p>
+          <div class="links">
+            <a id="mediaInstall" hidden href="https://my.home-assistant.io/redirect/marketplace_repository/?owner=alandtse&amp;repository=alexa_media_player&amp;category=integration" target="_blank" rel="noopener noreferrer">Install Alexa Media Player ↗</a>
+            <a id="mediaConfigure" hidden href="https://my.home-assistant.io/redirect/config_flow_start/?domain=alexa_media" target="_blank" rel="noopener noreferrer">Configure Alexa Media Player ↗</a>
+            <a id="mediaManage" hidden href="https://my.home-assistant.io/redirect/integration/?domain=alexa_media" target="_blank" rel="noopener noreferrer">Check account ↗</a>
+          </div>
+        </div>
+        <div class="requirement">
+          <h2>Alexa Actionable Notifications</h2>
+          <strong id="companionStatus">Checking…</strong>
+          <p id="invocationHint"></p>
+          <div class="links">
+            <a id="companionInstall" hidden href="https://my.home-assistant.io/redirect/marketplace_repository/?owner=DaFern&amp;repository=ha-alexa-actionable-notifications&amp;category=integration" target="_blank" rel="noopener noreferrer">Install companion integration ↗</a>
+            <a id="companionConfigure" hidden href="https://my.home-assistant.io/redirect/config_flow_start/?domain=alexa_actionable_notifications" target="_blank" rel="noopener noreferrer">Configure integration ↗</a>
+            <a id="companionManage" hidden href="https://my.home-assistant.io/redirect/integration/?domain=alexa_actionable_notifications" target="_blank" rel="noopener noreferrer">Check integration ↗</a>
+          </div>
+        </div>
+        <div id="installHelp">
+          <p>Open each missing integration in Marketplace and confirm <b>Install</b>. If asked, connect GitHub and add the repository. Complete setup when it opens, or return here and choose <b>Configure</b>.</p>
+          <p>If Home Assistant requests a restart, use <a href="https://my.home-assistant.io/redirect/repairs/" target="_blank" rel="noopener noreferrer">Settings → System → Repairs ↗</a>, then reopen this guide.</p>
+        </div>
+        <p id="readyStatus" role="status"></p>
+        <button id="recheck">Check again</button>
+      </div>
+      <p id="alternate" hidden>This app uses an existing backend. Check that integration and its Echo speakers before continuing.</p>
+      <p class="note">You’ll also need a public HTTPS address on port 443 and a proxy that can forward one path to this app.</p>
+    </section>
+    <section hidden>
       <h1>Create your skill</h1>
       <p>Use the Amazon account registered to your Echo. Keep this guide open in one tab and Amazon in another. Closing the guide loses unsaved entries.</p>
-      <details>
-        <summary>Before you start · Home Assistant checklist</summary>
-        <ol>
-          <li>Install and sign in to Alexa Media Player. Check that your Echo appears as an available media player.</li>
-          <li>For a new setup, <a href="https://github.com/DaFern/ha-alexa-actionable-notifications#install" target="_blank" rel="noopener noreferrer">install the standalone integration ↗</a> and restart Home Assistant. Under <b>Settings → Devices &amp; services → Add integration</b>, select <b>Alexa Actionable Notifications</b>. Use <b>notification helper</b> as the invocation name.</li>
-          <li>The integration sends questions. This app hosts the skill. You’ll need a public HTTPS address on port 443 and a proxy that can forward one path to this app.</li>
-        </ol>
-      </details>
       <label>Echo language
         <select id="locale" required aria-describedby="languageHint">
           <option value="">Choose your Echo’s language…</option>
@@ -55,11 +81,10 @@
       <p>In Amazon’s <b>Skills</b> list, find the new skill and click <b>View Skill ID</b>. Copy the entire ID starting with <b>amzn1.ask.skill.</b> and paste it below.</p>
       <label>Alexa skill ID<input id="skill_id" autocomplete="off" placeholder="amzn1.ask.skill.…" required maxlength="145"></label>
       <label>Public Home Assistant address<input id="ha_url" type="url" placeholder="https://ha.example.org" required></label>
-      <small>Enter only the public address, e.g. https://ha.example.org. Leave out /lovelace, the app path and local port 8123. The guide adds /alexa-notifications in step 3.</small>
+      <small>Enter only the public address, e.g. https://ha.example.org. Leave out /lovelace, the app path and local port 8123. The guide adds /alexa-notifications in step 4.</small>
       <label>Invocation name<input id="invocation_name" maxlength="60" required></label>
       <small>This is the spoken name, for example “notification helper”. Leave out “Alexa”. Use the same words in your Home Assistant integration and every language model.</small>
-      <p>For a new setup, <a href="https://github.com/DaFern/ha-alexa-actionable-notifications#install" target="_blank" rel="noopener noreferrer">install Alexa Actionable Notifications and Alexa Media Player ↗</a>.</p>
-      <p class="note">Already have a working skill? Keep it enabled while you test the new one. Use the new skill’s ID here. You’ll review and save these settings in step 5.</p>
+      <p class="note">Already have a working skill? Keep it enabled while you test the new one. Use the new skill’s ID here. You’ll review and save these settings in step 6.</p>
     </section>
     <section hidden>
       <h1>Build the <span id="modelLocale"></span> model</h1>
@@ -101,7 +126,7 @@
     </section>
     <section hidden>
       <h1>Configure account linking</h1>
-      <p>In Amazon’s <b>Build → Tools → Account Linking</b>, enable account linking. Choose <b>Auth Code Grant</b>. You’ll sign in on your phone in step 6.</p>
+      <p>In Amazon’s <b>Build → Tools → Account Linking</b>, enable account linking. Choose <b>Auth Code Grant</b>. You’ll sign in on your phone in step 7.</p>
       <label>Amazon account region
         <select id="region" required aria-describedby="regionHint">
           <option value="">Choose your account region…</option>

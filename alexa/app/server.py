@@ -59,6 +59,54 @@ def core(path, payload=None, timeout=5):
         connection.close()
 
 
+def available_echoes():
+    """Use the same speaker criteria before setup and when sending a test."""
+    echoes = core("template", {"template": ECHOES})
+    if not isinstance(echoes, list) or not all(
+            e.keys() == {"id", "name"} and isinstance(e["name"], str)
+            and re.fullmatch(r"media_player\.[a-z0-9_]+", e["id"]) for e in echoes):
+        raise ValueError("Invalid speaker list")
+    return echoes
+
+
+def prerequisites():
+    """Read only setup readiness. Never expose account titles or entry IDs."""
+    result = {"media": "unknown", "companion": "unknown", "echoes": None}
+    errors = (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError, RecursionError)
+    try:
+        handlers = core("config/config_entries/flow_handlers")
+        if not isinstance(handlers, list) or not all(isinstance(h, str) for h in handlers):
+            handlers = None
+    except errors:
+        handlers = None
+    for key, domain in (("media", "alexa_media"), ("companion", BACKENDS[0])):
+        try:
+            entries = core("config/config_entries/entry?domain=" + domain)
+            if not isinstance(entries, list):
+                continue
+            entries = [e for e in entries if e["domain"] == domain and e.get("source") != "ignore"]
+            loaded = [e for e in entries if e["state"] == "loaded"]
+            if not entries:
+                if handlers is not None:
+                    result[key] = "configure" if domain in handlers else "missing"
+            elif not loaded:
+                result[key] = "inactive"
+            elif key == "media":
+                result[key] = "loaded"
+                result["echoes"] = len(available_echoes())
+            else:
+                # The companion config flow uses the invocation as its entry title.
+                name = loaded[0]["title"].strip().lower()
+                if len(loaded) != 1 or not valid_invocation(name):
+                    result[key] = "check_name"
+                else:
+                    result[key] = "loaded"
+                    result["invocation"] = name
+        except errors:
+            continue  # Preserve other checks while Core is restarting or unavailable.
+    return result
+
+
 def trial(invocation, request=None):
     """Discover targets afresh, including on send. Never take a service or question from ingress."""
     failure = "unavailable"
@@ -69,11 +117,7 @@ def trial(invocation, request=None):
                    and e["title"].strip().lower() == invocation]
         if len(matches) != 1:
             return {"status": "integration"}
-        echoes = core("template", {"template": ECHOES})
-        if not isinstance(echoes, list) or not all(
-                e.keys() == {"id", "name"} and isinstance(e["name"], str)
-                and re.fullmatch(r"media_player\.[a-z0-9_]+", e["id"]) for e in echoes):
-            return {"status": "unavailable"}
+        echoes = available_echoes()
         if request is None:
             return {"status": "ready", "echoes": echoes}
         if not any(e["id"] == request["echo"] for e in echoes):
@@ -105,12 +149,15 @@ def settings(options):
     }
 
 
+def valid_invocation(name):
+    return bool(re.fullmatch(r"[a-z][a-z0-9 ]{1,59}", name) and "  " not in name)
+
+
 def configured(values):
     return bool(
         re.fullmatch(r"amzn1\.ask\.skill\.[a-zA-Z0-9-]{1,128}", values["skill_id"])
         and ORIGIN.fullmatch(values["ha_url"])
-        and re.fullmatch(r"[a-z][a-z0-9 ]{1,59}", values["invocation_name"])
-        and "  " not in values["invocation_name"]
+        and valid_invocation(values["invocation_name"])
         and values["backend"] in BACKENDS
     )
 
@@ -191,15 +238,16 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None):
         state = controller.apply(raw) if controller else "unavailable"
         return response(start, "200 OK", json.dumps({"state": state}).encode(), "application/json")
 
-    def run_trial(start, request=None):
-        if not configured(values) or values["backend"] != BACKENDS[0] or not public_alive():
+    def run_trial(start, request=None, *, preflight=False):
+        if values["backend"] != BACKENDS[0] or (
+                not preflight and (not configured(values) or not public_alive())):
             return response(start, "503 Service Unavailable")
         # Leave the other ingress worker free for the watchdog and status reads.
         if not testing.acquire(blocking=False):
             result = {"status": "busy"}
         else:
             try:
-                result = trial(values["invocation_name"], request)
+                result = prerequisites() if preflight else trial(values["invocation_name"], request)
             finally:
                 testing.release()
         return response(start, "200 OK", json.dumps(result).encode(), "application/json")
@@ -215,6 +263,8 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None):
             return response(start, "405 Method Not Allowed")
         if path == "/health":
             return response(start, "200 OK" if public_alive() else "503 Service Unavailable")
+        if path == "/prerequisites.json":
+            return run_trial(start, preflight=True)
         if path == "/echoes.json":
             return run_trial(start)
         if path == "/settings.json":

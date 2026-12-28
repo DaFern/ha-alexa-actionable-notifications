@@ -2,7 +2,74 @@
 const el = id => document.getElementById(id);
 const steps = [...document.querySelectorAll("section")];
 const tabs = [...document.querySelectorAll("nav button")];
-let current = 0, app, model, draft, applying = false;
+const PREPARE = 0, SKILL = 1, LINK = 4, APPLY = 5, TEST = 6;
+let current = PREPARE, app, model, draft, applying = false;
+let ready = false, detectedName;
+
+function needsPreparation() {
+  return !app.configured && app.options.backend === "alexa_actionable_notifications";
+}
+
+function updateNavigation() {
+  const blocked = needsPreparation() && !ready;
+  tabs.forEach((tab, i) => tab.disabled = applying || (blocked && i !== PREPARE));
+  el("next").disabled = applying || blocked;
+}
+
+function showRequirement(key, state) {
+  const labels = {
+    missing: "Not detected · Install in Marketplace",
+    configure: "Installed · Finish setup",
+    inactive: "Not loaded · Check Devices & services",
+    check_name: "Check for a single integration with its original invocation name",
+    loaded: "✓ Loaded",
+    unknown: "Couldn’t verify",
+  };
+  const status = el(key + "Status");
+  status.textContent = labels[state] || labels.unknown;
+  status.classList.toggle("success", state === "loaded");
+  el(key + "Install").hidden = state !== "missing";
+  el(key + "Configure").hidden = state !== "configure";
+  el(key + "Manage").hidden = !["inactive", "check_name", "unknown"].includes(state);
+}
+
+async function checkPreparation() {
+  const button = el("recheck");
+  if (current !== PREPARE || document.hidden || button.disabled ||
+      app.options.backend !== "alexa_actionable_notifications") return;
+  button.disabled = true;
+  ready = false;
+  updateNavigation();
+  const summary = el("readyStatus");
+  summary.textContent = "Checking Home Assistant…";
+  let checks;
+  try {
+    checks = await load("./prerequisites.json", {signal: AbortSignal.timeout(25000)});
+  } catch { /* A restart may temporarily interrupt ingress. */ }
+  const {media = "unknown", companion = "unknown", echoes, invocation} = checks || {};
+  showRequirement("media", media);
+  showRequirement("companion", companion);
+  const speakers = Number.isInteger(echoes) && echoes > 0;
+  el("accountStatus").textContent = media !== "loaded" ? "Sign in with the Amazon account registered to your Echo." :
+    speakers ? `Amazon account loaded · Available Echo speakers: ${echoes}` :
+    echoes === 0 ? "No available Echo speakers found. Check your Amazon sign-in and speaker availability." :
+    "Couldn’t check Echo speakers.";
+  if (media === "loaded" && !speakers) el("mediaManage").hidden = false;
+  el("invocationHint").textContent = invocation ? `Invocation name: ${invocation}` :
+    "Set up Alexa Media Player first. Use “notification helper” as the invocation name, or choose your own.";
+  el("installHelp").hidden = media === "loaded" && companion === "loaded";
+  ready = media === "loaded" && companion === "loaded" && speakers && !!invocation;
+  if (ready && needsPreparation()) {
+    detectedName = invocation;
+    el("invocation_name").value = invocation;
+  }
+  const unknown = media === "unknown" || companion === "unknown" || (media === "loaded" && echoes == null);
+  summary.textContent = ready ? "✓ Ready to create your skill." :
+    unknown ? "Couldn’t complete the checks. Wait for Home Assistant to finish starting, then check again." :
+    "Complete the steps above. Checks refresh when you return to this page.";
+  button.disabled = false;
+  updateNavigation();
+}
 
 async function copyText(code) {
   if (navigator.clipboard?.writeText) {
@@ -89,6 +156,8 @@ function prepare() {
     return ["ha_url", "Enter an HTTPS address like https://ha.example.org, without a path."];
   if (!/^[a-z][a-z0-9 ]{1,59}$/.test(invocation_name) || invocation_name.includes("  "))
     return ["invocation_name", "Use 2–60 letters, numbers and single spaces for the invocation name, starting with a letter."];
+  if (needsPreparation() && invocation_name !== detectedName)
+    return ["invocation_name", `Use “${detectedName}” to match the integration, or check again in Prepare.`];
   model.interactionModel.languageModel.invocationName = invocation_name;
   el("modelName").textContent = invocation_name;
   for (const id of ["endpoint", "proxy", "oauth", "config"]) el(id).replaceChildren();
@@ -115,7 +184,7 @@ function matches(settings, options) {
 
 function report(settings) {
   el("status").textContent = !settings.running ? "Listener unavailable" :
-    settings.configured ? "App configured · See test results in step 6" : "Setup required";
+    settings.configured ? "App configured · See test results in step 7" : "Setup required";
   const checks = {
     running: [settings.running, "Running", "Listener unavailable"],
     configured: [settings.configured, "Loaded", "Setup required"],
@@ -137,29 +206,32 @@ function show(index) {
   if (!app || !model || applying) return;
   // Returning users can test the running configuration without reselecting
   // console-only choices (language and region).
-  if (index === 5 && !app.configured) index = 4;
-  let error = index && index !== 5 ? prepare() : null;
-  if (error) index = 0;
-  if (index === 4 && !el("region").value) {
-    index = 3;
+  if (needsPreparation() && !ready) index = PREPARE;
+  if (index === TEST && !app.configured) index = APPLY;
+  let error = index > SKILL && index !== TEST ? prepare() : null;
+  if (error) index = SKILL;
+  if (index === APPLY && !el("region").value) {
+    index = LINK;
     error = ["region", "Choose your Amazon account region to see the Client ID."];
   }
-  if (index !== 3) el("secret").replaceChildren();
+  if (index !== LINK) el("secret").replaceChildren();
   current = index;
   tabs.forEach((tab, i) => {
     tab.setAttribute("aria-current", i === index ? "step" : "false");
     steps[i].hidden = i !== index;
   });
-  el("back").hidden = index === 0;
-  el("next").hidden = index === 5 || (index === 4 && !matches(app, draft));
-  el("next").textContent = index === 4 ? "Test →" : "Next →";
-  if (index === 4) {
+  el("back").hidden = index === PREPARE;
+  el("next").hidden = index === TEST || (index === APPLY && !matches(app, draft));
+  el("next").textContent = index === APPLY ? "Test →" : "Next →";
+  updateNavigation();
+  if (index === PREPARE) checkPreparation();
+  if (index === APPLY) {
     const same = matches(app, draft);
     el("apply").disabled = same || app.apply_state !== "idle";
     el("progress").textContent = messages[app.apply_state] ||
       (same ? "These settings are already loaded. Continue to Test." : "");
   }
-  if (index === 5) refreshChecks();
+  if (index === TEST) refreshChecks();
   if (error) {
     const [id, message] = error;
     const field = el(id);
@@ -243,7 +315,7 @@ async function refreshChecks() {
 }
 
 async function sendTest() {
-  if (current !== 5 || el("sendTest").disabled || !el("echo").value) return;
+  if (current !== TEST || el("sendTest").disabled || !el("echo").value) return;
   const echo = el("echo").value, whisper = el("whisper").checked;
   const speaker = el("echo").selectedOptions[0].textContent;
   const result = el("testResult");
@@ -268,7 +340,7 @@ async function sendTest() {
 }
 
 async function apply() {
-  if (applying || el("apply").disabled || current !== 4) return;
+  if (applying || el("apply").disabled || current !== APPLY) return;
   applying = true;
   const controls = [...tabs, el("back"), el("next"), el("apply")];
   controls.forEach(control => control.disabled = true);
@@ -285,7 +357,7 @@ async function apply() {
   if (restarted) {
     app = restarted;
     report(app);
-    show(5);
+    show(TEST);
   }
 }
 
@@ -336,6 +408,11 @@ async function start() {
   el("region").onchange = showClient;
   showLocale();
   report(app);
+  el("prerequisites").hidden = app.options.backend !== "alexa_actionable_notifications";
+  el("alternate").hidden = !el("prerequisites").hidden;
+  el("recheck").onclick = checkPreparation;
+  window.addEventListener("focus", checkPreparation);
+  document.addEventListener("visibilitychange", checkPreparation);
   el("generate").onclick = () => {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     el("secret").replaceChildren();
@@ -352,7 +429,7 @@ async function start() {
   el("sendTest").onclick = sendTest;
   block("choices", "Options", '- id: "tea"\n  label: "Tea"\n- id: "coffee"\n  label: "Coffee"');
   tabs.forEach((tab, i) => tab.onclick = () => show(i));
-  el("back").onclick = () => show(current === 5 && !draft ? 0 : current - 1);
+  el("back").onclick = () => show(current === TEST && !draft ? SKILL : current - 1);
   el("next").onclick = () => show(current + 1);
   el("download").onclick = () => {
     const link = document.createElement("a");
@@ -362,6 +439,6 @@ async function start() {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
   document.querySelector("article").hidden = false;
-  show(app.configured ? 5 : 0);
+  show(app.configured ? TEST : PREPARE);
 }
 start().catch(() => el("status").textContent = "Could not load setup. Reopen this page through Home Assistant.");

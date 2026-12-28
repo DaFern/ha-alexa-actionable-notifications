@@ -7,8 +7,8 @@ registration and account linking. Use a private development skill.
 ## Before you start
 
 - Home Assistant OS with Core 2026.12 or newer, on amd64 or aarch64.
-- [Install the integration and Alexa Media Player](https://github.com/DaFern/ha-alexa-actionable-notifications#install).
-  Installing the custom integration requires a Home Assistant restart.
+- Home Assistant administrator access. Marketplace may ask you to connect
+  GitHub to add a custom repository.
 - A public Home Assistant HTTPS address on port 443, with a trusted certificate
   and control of the reverse proxy. The app must also reach that address from
   inside your network. If necessary use split DNS. A remote access URL alone
@@ -27,18 +27,28 @@ registration and account linking. Use a private development skill.
    your machine; the first install needs internet access and can take a few minutes.
 3. Start the app with its defaults. Choose **Open Web UI**. The guide works
    before setup; the Alexa route returns HTTP 503 until configured.
-4. Follow the six steps. Keep the guide open while saving the model, endpoint
+4. In **1 · Prepare**, set up [Alexa Media Player and the companion integration](https://github.com/DaFern/ha-alexa-actionable-notifications#install).
+   The guide opens Marketplace for missing integrations and offers **Configure**
+   for ones already installed. Confirm each installation in Home Assistant.
+   Sign in to Alexa Media Player with the account registered to your Echo.
+   Use `notification helper` or your chosen invocation name for the companion.
+   If a restart is requested, follow **Settings → System → Repairs** and
+   reopen the guide. Checks refresh when you return; you can also select
+   **Check again**. New standalone setups need both integrations loaded and
+   at least one available Echo. The check reads Home Assistant's account
+   and speaker status; the actual voice test comes in step 7.
+5. Keep the guide open while saving the model, endpoint
    and account linking settings in the [Alexa Developer Console](https://developer.amazon.com/alexa/console/ask).
    Closing the guide discards unsaved edits. On local HTTP the browser may
    block automatic copying. If prompted, use Ctrl+C, ⌘C or the touch Copy menu.
-5. Review the settings in step 5, then click **Save configuration & restart
+6. Review the settings in step 6, then click **Save configuration & restart
    app**. This interrupts active questions, not Home Assistant Core. Keep the
    guide open. It checks for a new app process with the same settings and
-   a running listener before moving to step 6. If confirmation fails, inspect
+   a running listener before moving to step 7. If confirmation fails, inspect
    **Settings → Apps → Alexa Actionable Notifications → Configuration** before
    retrying. If necessary use **Advanced** to copy the settings into **Edit in
    YAML**, save, restart the app and reopen the guide.
-6. Follow the linking and testing steps below. Enable **Start on boot** and
+7. Follow the linking and testing steps below. Enable **Start on boot** and
    **Watchdog** if desired. The watchdog checks the local listeners, not Alexa.
 
 ## Create the skill and build the model
@@ -49,8 +59,9 @@ registration and account linking. Use a private development skill.
    Check the review page against the guide, click **Create Skill** and wait
    for the initial build. The app provides the hosting.
 3. In **Skills → View Skill ID**, copy the new ID into the guide. Enter your
-   public Home Assistant address and spoken invocation name.
-4. Download the JSON in step 2. In **Build**, select the matching locale,
+   public Home Assistant address. Check the spoken invocation name against
+   your integration. The guide uses the integration entry title for new setups.
+4. Download the JSON in step 3. In **Build**, select the matching locale,
    open **Interaction Model → JSON Editor**, upload, **Save Model**, then
    **Build Model**. Wait for success. Alexa uses the console locale, not the
    filename. All five locales share English phrases and slots. For another
@@ -108,7 +119,7 @@ in memory. It needs outbound HTTPS to Amazon S3 and Home Assistant.
 ## Link and verify
 
 Use the [account linking instructions](https://github.com/DaFern/ha-alexa-actionable-notifications/blob/main/alexa/README.md#3-link-the-account)
-with the guide's regional URLs. In step 4, select the region of the Amazon
+with the guide's regional URLs. In step 5, select the region of the Amazon
 account separately from the Echo language. Copy the complete Client ID,
 including the final slash. The locale and region guide your console choices;
 neither is an app configuration key. The linked account needs administrator rights
@@ -116,12 +127,12 @@ for these actions. Only link to a backend you control. No long-lived access
 token or client secret belongs in the app configuration.
 
 Amazon requires a Client Secret but Home Assistant doesn't validate it. Generate
-one in step 4 and copy it to Amazon before leaving the step. It is generated
+one in step 5 and copy it to Amazon before leaving the step. It is generated
 locally, never submitted to the app and not needed again once saved in Amazon.
 Select **Auth Code Grant**, **Credentials in request body**, and scope `intent`.
 Leave Domain List and Default Access Token Expiration Time blank. Save.
 
-In step 6:
+In step 7:
 
 1. In the Alexa Developer Console, open **Test** and set skill testing to
    **Development**. In the Alexa mobile app, open **More → Skills & Games →
@@ -139,11 +150,17 @@ In step 6:
 
 ### Troubleshooting
 
+- **Prepare** checks for a loaded Alexa Media Player account and available
+  individual Echo speakers, excluding groups and Fire TV devices. Check
+  **Settings → Devices & services** for account or setup errors. If you
+  renamed the companion entry, restore its original invocation name as its
+  title. If the checks are unavailable, wait for Core to finish starting
+  and select **Check again**.
 - **App configured** confirms only local settings. An unsigned JSON POST
   containing `{}` should return **400**. A **502** usually means the proxy
   cannot reach the app. A normal browser GET is not a valid skill request.
 - If the picker is unavailable, open **Try a question manually in Developer
-  Tools** in step 6. Opening the skill by voice alone has no pending question.
+  Tools** in step 7. Opening the skill by voice alone has no pending question.
 - If no question plays, check the invocation name, locale, model build, skill
   ID, clock and account link. If the question is unavailable, also check the
   backend and the app's ability to reach `ha_url`.

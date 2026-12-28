@@ -9,41 +9,68 @@ app** and **English Alexa interaction model**. Host the skill on Home
 Assistant OS, or use the same skill code on AWS Lambda. Each household creates
 its own development skill in the Alexa Developer Console.
 
-**App 0.1.3 and integration 0.1.4 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
+**App 0.1.7 and integration 0.1.5 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
 tests. Verify the model build and an Echo conversation for your locale.
 Version 0.1.0 accepts UK English only. The five-locale guide and handler
 must be used together for other English locales.
 
 ## Install
 
-1. Start with Home Assistant Core 2026.12, the API version targeted here.
-   Install and sign in to [Alexa Media Player](https://github.com/alandtse/alexa_media_player).
-   Check that your Echo is an available `media_player` entity and accepts
-   `media_content_type: custom` commands. Match the Echo's language: English
-   (Australia, Canada, India, UK or US). Select the Amazon account region
-   separately when linking.
-2. Copy `custom_components/alexa_actionable_notifications` into your Home
-   Assistant configuration's `custom_components/` directory. Restart Home
-   Assistant, then open **Settings → Devices & services → Add integration →
-   Alexa Actionable Notifications**. Enter `notification helper`, or the
-   invocation name you choose in the model.
-3. Choose **one** host for the skill:
-   - **[Home Assistant app](alexa/DOCS.md)** (amd64 or aarch64): add
-     `https://github.com/DaFern/ha-alexa-actionable-notifications` as an app
-     repository, install and start the app, then select **Open Web UI** for
-      guided setup. Requires a public HTTPS reverse proxy you can configure.
-      The admin guide can save the app's own settings, restart it and show
-      evidence from an Alexa conversation. Manual YAML is under **Advanced**.
-   - **[AWS Lambda](alexa/README.md)**: use this if you cannot route a custom
-     HTTPS path to the app. Lambda still needs HTTPS access to Home Assistant.
+Use Home Assistant Core 2026.12 or newer. The **app** hosts the Alexa skill;
+the **integration** supplies Home Assistant actions. Choose one skill host:
 
-   Both hosts require Alexa account linking. The app hosts the skill; the
-   integration supplies the actions. In the app, follow step 6 to enable
-   the skill, link your account, choose an Echo and tap **Send test**.
-4. For the script examples below, in **Developer Tools → Actions**, select **Alexa Actionable Notifications:
-   Ask and wait for a choice**. Select the integration and the speaker. Use
-   YAML mode to copy the generated `config_entry_id` and `alexa_device`
-   into the examples. Replace both example values throughout.
+- **[Home Assistant OS app](alexa/DOCS.md)** (amd64 or aarch64): add
+  `https://github.com/DaFern/ha-alexa-actionable-notifications` to the app
+  store repositories. Install and start the app, then select **Open Web UI**.
+  **Prepare** walks you through both integrations below. You need a public
+  HTTPS reverse proxy you can configure.
+- **[AWS Lambda](alexa/README.md)**: set up both integrations below, then
+  follow the Lambda instructions instead of installing the app. Lambda still
+  needs HTTPS access to Home Assistant.
+
+### 1. Alexa Media Player
+
+Install [Alexa Media Player](https://github.com/alandtse/alexa_media_player)
+and sign in with the Amazon account registered to your Echo. Check that the
+speaker is available and accepts `media_content_type: custom` commands.
+
+[![Install Alexa Media Player in Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=alandtse&repository=alexa_media_player&category=integration)
+[![Configure Alexa Media Player](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=alexa_media)
+
+### 2. Alexa Actionable Notifications
+
+<!-- ha-marketplace:exclude-start -->
+[![Install Alexa Actionable Notifications in Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=DaFern&repository=ha-alexa-actionable-notifications&category=integration)
+
+As an administrator, connect GitHub if prompted, add the repository and
+confirm **Install**. If the button doesn't open your instance, use
+**Settings → Marketplace → Add from link**, enter
+`DaFern/ha-alexa-actionable-notifications` and select **Integration**.
+Marketplace is the built-in successor to HACS. Adding the app repository
+alone does not install the integration.
+<!-- ha-marketplace:exclude-end -->
+
+Finish setup when prompted. If Home Assistant requests a restart, follow
+**Settings → System → Repairs** first. If setup didn't open, use the button
+below or **Settings → Devices & services → Add integration → Alexa Actionable
+Notifications**. Use `notification helper` or your preferred invocation name.
+Keep the entry title the same as that name so the guide can match it.
+
+[![Configure Alexa Actionable Notifications](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=alexa_actionable_notifications)
+
+### 3. Create and test the skill
+
+Use the same invocation name in the model. Match your Echo's language:
+English (Australia, Canada, India, UK or US). Select the Amazon account
+region separately when linking. Both hosts require Alexa account linking.
+In the app, follow step 7 to enable the skill, link your account, choose
+an Echo and tap **Send test**.
+
+For the script examples below, in **Developer Tools → Actions**, select
+**Alexa Actionable Notifications: Ask and wait for a choice**. Select the
+integration and the speaker. Use YAML mode to copy the generated
+`config_entry_id` and `alexa_device` into the examples. Replace both
+example values throughout.
 
 ## Try a question
 
@@ -183,7 +210,7 @@ the result. Its underlying event uses `ResponseChoice`, the option ID and
 
 ## Ask and confirm in one conversation
 
-Update the app (or redeploy the Lambda code) and install integration 0.1.3,
+Update the app (or redeploy the Lambda code) and install integration 0.1.3 or later,
 then restart Home Assistant. The English model is unchanged. Use the standalone
 backend for `ask_confirmed_answer`:
 
@@ -247,6 +274,10 @@ python -m venv .venv
 ```
 
 The tests use in-memory offers and the ASK SDK, without AWS or a live home.
+For the setup wizard, run `node --test tests/wizard.cjs` with Node 22+,
+`puppeteer-core` and Chromium (`CHROMIUM` defaults to `/usr/bin/chromium`).
+These browser tests intercept requests and simulate Home Assistant responses.
+
 Keep the two `spoken_choice_contract.py` copies identical so each package
 can be installed separately. Test on a development Home Assistant instance
 before deployment: verify both actions, cancellation, speaker selection,

@@ -228,6 +228,59 @@ class Wizard(unittest.TestCase):
         return self.send(self.port, path="/apply", body=json.dumps(options).encode(),
                          **{"X-Setup-Boot": self.boot, **headers})
 
+    def test_prerequisites_are_private_before_configuration(self):
+        path = "/prerequisites.json"
+        public = self.listen(server.public_app(self.initial))
+        alternate = self.listen(server.ingress_app(dict(self.initial, backend="adventures"),
+                                                  "app", lambda: True))
+        with patch.object(server, "core") as core:
+            self.assertEqual(self.send(public, "GET", path)[0], 404)
+            with patch.object(server, "SUPERVISOR", "192.0.2.1"):
+                self.assertEqual(self.send(self.port, "GET", path)[0], 403)
+            self.assertEqual(self.send(self.port, "POST", path)[0], 405)
+            self.assertEqual(self.send(alternate, "GET", path)[0], 503)
+            core.assert_not_called()
+            core.side_effect = [["alexa_media"], [], []]
+            self.assertEqual(json.loads(self.send(self.port, "GET", path)[1]),
+                             {"media": "configure", "companion": "missing", "echoes": None})
+            self.assertEqual([c.args for c in core.call_args_list], [
+                ("config/config_entries/flow_handlers",),
+                ("config/config_entries/entry?domain=alexa_media",),
+                ("config/config_entries/entry?domain=alexa_actionable_notifications",)])
+        self.request.assert_not_called()
+
+    def test_prerequisites_refresh_with_minimal_data(self):
+        media = dict(domain="alexa_media", title="private@example.org", state="loaded")
+        companion = dict(EchoTrial.entry, title="My Helper")
+        with patch.object(server, "core") as core:
+            core.side_effect = [
+                ["alexa_media", server.BACKENDS[0]], [media], [], [],
+                ["alexa_media", server.BACKENDS[0]], [media], [EchoTrial.speaker], [companion],
+            ]
+            def read():
+                return json.loads(self.send(self.port, "GET", "/prerequisites.json")[1])
+            self.assertEqual(read(), {"media": "loaded", "echoes": 0, "companion": "configure"})
+            self.assertEqual(read(), {"media": "loaded", "echoes": 1, "companion": "loaded",
+                                      "invocation": "my helper"})
+            self.assertFalse(any(c.args[0].startswith("services/") for c in core.call_args_list))
+        self.request.assert_not_called()
+
+    def test_prerequisites_distinguish_unavailable_from_missing(self):
+        media = dict(domain="alexa_media", state="loaded")
+        with patch.object(server, "core") as core:
+            for responses, expected in [
+                ([TimeoutError(), [], TimeoutError()], ("unknown", "unknown")),
+                ([[], [dict(media, state="setup_retry")], [dict(EchoTrial.entry, state="not_loaded")]],
+                 ("inactive", "inactive")),
+                ([[], [media], TimeoutError(), [EchoTrial.entry] * 2], ("loaded", "check_name")),
+                ([[], [media], [{"unexpected": "private"}], [dict(EchoTrial.entry, title="!bad")]],
+                 ("loaded", "check_name")),
+            ]:
+                with self.subTest(expected=expected):
+                    core.side_effect = responses
+                    self.assertEqual(server.prerequisites(), {
+                        "media": expected[0], "companion": expected[1], "echoes": None})
+
     def test_private_boot_bound_writes_only(self):
         public = self.listen(server.public_app(VALUES))
         self.assertEqual(self.send(public, path="/apply", body=b"{}")[0], 404)
