@@ -35,6 +35,34 @@ class Regression(unittest.TestCase):
         model = json.loads((root/'alexa/interactionModels/custom/en-GB.json').read_text())
         samples = next(i for i in model['interactionModel']['languageModel']['intents'] if i['name']=='Select')['samples']
         self.assertIn('I want {Selections}', samples)
+        self.assertIn("AMAZON.FallbackIntent", [i["name"] for i in model["interactionModel"]["languageModel"]["intents"]])
+
+    def test_adventure_slot_formats(self):
+        rules = dict(yes="ride", no="cuddle", unsure=None, retry_only=True,
+                     reprompt="Shall we fly?")
+        for raw, nested, names, expected in [
+            (None, "stay here", ["Stay with me"], "cuddle"),
+            ("fly", "stay", [], None),
+            ("fly", "fly", ["Stay with me"], "ride"),  # Only after a fresh Yes.
+            (None, "no thanks", [], None),
+            (None, "maybe", [], "ride"),
+        ]:
+            with self.subTest(raw=raw, nested=nested, names=names):
+                d = Dialogue()
+                d.open("What shall we do?", options=STORY, read_options=False, dialogue=rules)
+                fields = dict(name="Selections", value=raw, slotValue=dict(type="Simple", value=nested))
+                if names:
+                    fields["slotValue"]["resolutions"] = suggestions(*names)
+                slot = DefaultSerializer().deserialize(json.dumps(fields), Slot)
+                with patch("dialogue.Slot", return_value=slot):
+                    reply = d.turn("Select", Selections=raw)
+                if expected != "cuddle":
+                    self.assertIn(rules["reprompt"], reply.output_speech.ssml)
+                    self.assertFalse(d.events)
+                    reply = d.turn("AMAZON.YesIntent")
+                self.assertIsNone(reply.output_speech)
+                event, = d.events
+                self.assertEqual(event["event_response"], expected or "ResponseNone")
 
     def test_prompt(self):
         r = self.d.open("Tea or coffee?", options=DRINKS, read_options=False)

@@ -20,11 +20,28 @@ def story_reprompt(packet):
     return escape(policy["reprompt"]) if policy else None
 
 
-def dialogue_selection(hi, packet, state):
+def dialogue_input(hi):
+    """Keep both ASK representations together, including on a refusal."""
+    if not utils.is_intent_name("Select")(hi):
+        return "", []
+    slot = utils.get_slot(hi, "Selections")
+    if slot is None:
+        return "", []
+    nested = slot.slot_value
+    if nested is not None and not isinstance(nested, SimpleSlotValue):
+        return "", None
+    parts = [slot, nested] if nested is not None else [slot]
+    words = {spoken(part.value).replace(", ", " ") for part in parts if part.value is not None}
+    if len(words) > 1:
+        return "", None
+    return words.pop() if words else "", [n for part in parts for n in choices.dynamic_names(part)]
+
+
+def dialogue_selection(hi, packet, state, text, names):
     """Resolve only the current question's policy; no story IDs or branch targets."""
     policy, options = packet["dialogue"], packet["options"]
-    slot = utils.get_slot(hi, "Selections") if utils.is_intent_name("Select")(hi) else None
-    text = spoken(slot.value).replace(", ", " ") if slot else ""
+    if names is None:
+        return None
     intent = polarity(text)
     if utils.is_intent_name("AMAZON.YesIntent")(hi):
         intent = "yes"
@@ -34,14 +51,11 @@ def dialogue_selection(hi, packet, state):
         if policy["retry_only"] and not state["invalid"] and intent != "unsure":
             return None
         choice = next((o for o in options if o["id"] == policy[intent]), None)
-        if choice and slot and any(spoken(n) != spoken(choice["label"])
-                                   for n in choices.dynamic_names(slot)):
+        if choice and any(spoken(n) != spoken(choice["label"]) for n in names):
             return None
         return choice
-    if slot:
-        if not text:
-            return None
-        return resolve(text, choices.dynamic_names(slot), options, dialogue=True)
+    if text:
+        return resolve(text, names, options, dialogue=True)
     return None
 
 
@@ -59,8 +73,10 @@ def valid(packet):
 def launch(hi, packet, expires):
     hi.attributes_manager.session_attributes[KEY] = {"terminal": True}
     if not valid(packet):
-        return (hi.response_builder.speak("I couldn't load those choices.")
-                .add_directive(choices.clear_directive()).set_should_end_session(True).response)
+        if packet.get("v") != 3:
+            hi.response_builder.speak("I couldn't load those choices.")
+        return (hi.response_builder.add_directive(choices.clear_directive())
+                .set_should_end_session(True).response)
     state = dict(packet, invalid=0, terminal=False,
                  expires=min(expires, time.time() + 90))
     hi.attributes_manager.session_attributes[KEY] = state
@@ -100,7 +116,7 @@ def intent_options(options):
 
 def resolve(raw, dynamic, options, *, dialogue=False):
     """Require a whole phrase; a guessed dynamic match can't override speech."""
-    phrases = [(spoken(p), o["id"]) for o in options
+    phrases = [(spoken(p).replace(", ", " ") if dialogue else spoken(p), o["id"]) for o in options
                for p in [o["label"], *o.get("synonyms", [])]]
     labels = {spoken(o["label"]): o["id"] for o in options}
     if len(labels) != len(options):
@@ -226,7 +242,8 @@ def handle(hi, factory):
     if any(utils.is_intent_name(n)(hi) for n in ("AMAZON.CancelIntent", "AMAZON.StopIntent")):
         return finish(hi, factory, state, "cancelled")
     if "dialogue" in packet:
-        option = dialogue_selection(hi, packet, state)
+        words, names = dialogue_input(hi)
+        option = dialogue_selection(hi, packet, state, words, names)
         if option and state.get("refused") and option["id"] == packet["dialogue"]["yes"]:
             return finish(hi, factory, state, "invalid_answer")
     else:
@@ -239,9 +256,7 @@ def handle(hi, factory):
     prompt = story_reprompt(packet)
     if prompt:
         if packet["dialogue"]["retry_only"]:
-            slot = utils.get_slot(hi, "Selections") if utils.is_intent_name("Select")(hi) else None
-            words = spoken(slot.value).replace(", ", " ") if slot else ""
-            state["refused"] = (utils.is_intent_name("AMAZON.NoIntent")(hi)
+            state["refused"] = (names is None or utils.is_intent_name("AMAZON.NoIntent")(hi)
                                 or polarity(words) == "no"
                                 or (polarity(words) != "unsure" and bool(UNCERTAIN.search(words))))
         # Listen once more without scheduling a second spoken clarification.

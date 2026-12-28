@@ -21,6 +21,46 @@ WHISPER = '<amazon:effect name="whispered">'
 
 
 class Conversations(unittest.TestCase):
+    def test_two_stories_share_one_handler(self):
+        d = Dialogue()
+        d.open("Which beacon?", options=BEACONS, read_options=False, dialogue=RULES)
+        self.assertIn(RULES["reprompt"], d.turn("AMAZON.FallbackIntent").output_speech.ssml)
+        self.assertIsNone(d.turn("AMAZON.YesIntent").output_speech)
+        routes = [dict(id="river", label="River", synonyms=["the stream"]),
+                  dict(id="forest", label="Forest", synonyms=["the woods"])]
+        rules = dict(yes="river", no="forest", unsure="forest", retry_only=False,
+                     reprompt="Shall we take the boat?")
+        for answer, expected in [("AMAZON.YesIntent", "river"), ("AMAZON.NoIntent", "forest"),
+                                 ("perhaps", "forest"), ("the stream", "river")]:
+            prompt = d.open("Which way?", options=routes, read_options=False, dialogue=rules)
+            self.assertEqual(prompt.output_speech.ssml, "<speak>Which way?</speak>")
+            self.assertEqual([v.id for v in prompt.directives[0].types[0].values], ["river", "forest"])
+            if answer.startswith("AMAZON."):
+                result = d.turn(answer)
+            else:
+                result = d.turn("Select", Selections=answer)
+            self.assertIsNone(result.output_speech)
+            self.assertEqual(result.directives[0].update_behavior.value, "CLEAR")
+            self.assertEqual(d.events[-1]["event_response"], expected)
+        self.assertEqual(d.events[0]["event_response"], "gold")
+
+    def test_quiet_non_answers_and_replays(self):
+        for intent in ("timeout", "AMAZON.StopIntent", "AMAZON.CancelIntent", "AMAZON.FallbackIntent"):
+            d = Dialogue()
+            d.open("Which beacon?", options=BEACONS, read_options=False, dialogue=RULES)
+            if intent == "AMAZON.FallbackIntent":
+                d.turn(intent)
+            self.assertIsNone(d.turn(intent).output_speech)
+            self.assertIsNone(d.turn("AMAZON.YesIntent").output_speech)
+            self.assertEqual([e["event_response"] for e in d.events], ["ResponseNone"])
+
+    def test_quiet_wrong_session(self):
+        d = Dialogue()
+        d.open("Which beacon?", options=BEACONS, read_options=False, dialogue=RULES)
+        d.session = "other"
+        self.assertIsNone(d.turn("Select", Selections="Gold").output_speech)
+        self.assertFalse(d.events)
+
     def test_english_locales(self):
         for locale in ("en-AU", "en-CA", "en-IN", "en-GB", "en-US"):
             with self.subTest(locale=locale):

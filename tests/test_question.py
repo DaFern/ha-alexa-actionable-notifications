@@ -99,6 +99,25 @@ class Questions(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["event_response"], "ResponseYes")
         self.assertEqual(result["status"], "answered")
 
+    async def test_dialogue_only_accepts_bound_completion(self):
+        name = "ask_spoken_choice"
+        data = dict(config_entry_id="entry", alexa_device=ECHO, text="Which path?", timeout=1,
+                    whisper=False, read_options=False, options=[dict(id="left", label="Left"),
+                                                               dict(id="right", label="Right")],
+                    dialogue=dict(yes="left", no="right", unsure=None, retry_only=False,
+                                  reprompt="Shall we go left?"))
+        task = asyncio.create_task(self.services[name](NS(service=name, context=None, data=data)))
+        await asyncio.wait_for(self.launched.wait(), 1)
+        offer = self.dialogue.registry.offers[self.token]
+        event = dict(event_id=offer.packet["event"], offer_id=self.token, target=ECHO,
+                     event_response_type="ResponseChoice", event_response="right", event_status="selected")
+        self.bus.async_fire("alexa_actionable_notification", event)
+        offer.on_reply(dict(event, target="media_player.other"))
+        offer.on_reply(dict(event, offer_id="old"))
+        self.dialogue.turn("AMAZON.YesIntent")
+        self.assertEqual((await task)["option_id"], "left")
+        self.assertEqual(self.dialogue.events[0]["target"], ECHO)
+
     async def test_book_from_offered_titles_only(self):
         task = asyncio.create_task(self.ask(text="Which book?", choices=["Black Beauty", "Treasure Island"]))
         await asyncio.wait_for(self.launched.wait(), 1)

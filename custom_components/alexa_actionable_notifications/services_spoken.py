@@ -60,6 +60,7 @@ def async_setup_spoken_services(hass):
                                          dialogue=call.data.get("dialogue"))
             except (ChoiceError, OfferError) as err:
                 raise ServiceValidationError(str(err)) from None
+        dialogue = not confirmed and not question and packet.get("v") == 3
         pending = hass.data.setdefault(PENDING, {})
         key = (entry.entry_id, target)
         # No await before this check/insert: parallel speakers work, same key is busy.
@@ -69,19 +70,27 @@ def async_setup_spoken_services(hass):
         pending[key] = future
         owned = {}
 
-        @callback
-        def on_answer(event):
+        def accept_choice(data):
             token = owned.get("offer_id")
             if token is not None and not future.done():
-                result = match_event(event.data, event_id, token, packet["options"])
+                result = match_event(data, event_id, token, packet["options"])
                 if result is not None:
                     future.set_result(result)
+
+        @callback
+        def on_answer(event):
+            accept_choice(event.data)
 
         def cancel(reason):
             if not future.done():
                 future.set_result({"status": "cancelled", "reason": reason, "event_id": event_id})
 
         def on_reply(event):
+            if dialogue:
+                # Only the bound offer's authenticated completion can decide a turn.
+                if event.get("target") == target:
+                    accept_choice(event)
+                return
             if future.done() or event["event_id"] != event_id:
                 return
             kind, value = event["event_response_type"], event["event_response"]
@@ -135,7 +144,7 @@ def async_setup_spoken_services(hass):
         flow = Confirmation(call.data["confirmation"], quiet, restart_timer, deliver) if confirmed else None
         unsubs = []
         try:
-            if not confirmed and not question:
+            if not confirmed and not question and not dialogue:
                 unsubs.append(hass.bus.async_listen("alexa_actionable_notification", on_answer))
             unsubs.append(hass.bus.async_listen(PRIVATE_PUBLISHED, on_offer))
             unsubs.append(hass.bus.async_listen("state_changed", on_state))
@@ -153,7 +162,7 @@ def async_setup_spoken_services(hass):
             async with timer:
                 await async_send_offer(
                     hass, entry, text=call.data["text"], event_id=event_id,
-                    choices=choices, on_reply=on_reply if question else None,
+                    choices=choices, on_reply=on_reply if question or dialogue else None,
                     alexa_device=target, options=call.data.get("options"),
                     read_options=call.data.get("read_options", False),
                     dialogue=call.data.get("dialogue"), whisper=quiet(), confirmation=flow,
@@ -167,7 +176,7 @@ def async_setup_spoken_services(hass):
             raise
         except Exception:
             # A playback change or reply may have won while launch was in flight.
-            if question and future.done() and not future.cancelled():
+            if (question or dialogue) and future.done() and not future.cancelled():
                 return future.result()
             return {"status": "launch_failed", "event_id": event_id}
         finally:

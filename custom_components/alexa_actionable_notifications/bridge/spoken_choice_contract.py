@@ -119,7 +119,8 @@ def polarity(word):
         return "yes"
     if word in {"no", "nope", "no thanks", "no thank you"}:
         return "no"
-    if word in {"not sure", "i'm not sure", "i don't know", "i dont know", "no i don't"}:
+    if word in {"not sure", "i'm not sure", "i don't know", "i dont know", "no i don't",
+                "maybe", "perhaps", "unsure", "i am not sure", "i'm unsure"}:
         return "unsure"
     return None
 

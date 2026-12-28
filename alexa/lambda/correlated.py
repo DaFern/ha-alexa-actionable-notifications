@@ -111,11 +111,18 @@ class Client:
 
 
 def terminal(hi, text="This notification is no longer available."):
-    hi.attributes_manager.session_attributes.clear()
+    attrs = hi.attributes_manager.session_attributes
+    state = attrs.get(KEY)
+    packet = state.get("packet") if isinstance(state, dict) else None
+    quiet = any(isinstance(p, dict) and p.get("v") == 3
+                for p in (packet, attrs.get(spoken_choices.KEY)))
+    attrs.clear()
     builder = hi.response_builder
     if utils.is_request_type("SessionEndedRequest")(hi):
         return builder.response
-    return (builder.speak(text).add_directive(choices.clear_directive())
+    if not quiet:
+        builder.speak(text)
+    return (builder.add_directive(choices.clear_directive())
             .set_should_end_session(True).response)
 
 
@@ -313,6 +320,11 @@ class RequestHandler(AbstractRequestHandler):
                 or type(state.get("expires")) not in (int, float)):
             return terminal(hi)
         ended = utils.is_request_type("SessionEndedRequest")(hi)
+        if state.get("packet", {}).get("v") == 3:
+            turn = attrs.get(spoken_choices.KEY)
+            if (not isinstance(turn, dict)
+                    or spoken_choices.session_packet(turn) != state["packet"]):
+                return terminal(hi)
         if state.get("packet", {}).get("v") == 4:
             if time.time() >= state["expires"]:
                 return terminal(hi)

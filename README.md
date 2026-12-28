@@ -146,6 +146,21 @@ clarification. An initial refusal cannot become acceptance on retry. Two
 unresolved answers end the exchange. For ordinary v2 menus, a pair of IDs
 `accept_yes_intent` and `accept_no_intent` opts in to direct yes/no answers.
 
+For adventures, send only the current turn. Keep branch destinations in Home
+Assistant and advance only on `answered` with a current `option_id`. The v3
+service waits for the bound offer's completion on the requested speaker;
+replaying the public event cannot answer it. Leave silence, cancellation and
+unresolved answers for a parent to retry, choose or stop. Silence is never No.
+An explicit “maybe”, “perhaps” or “I'm not sure” uses `unsure`; leave it empty
+to clarify. A fallback intent also gets the supplied clarification once.
+
+Import and build the updated model once per locale to enable
+`AMAZON.FallbackIntent`. Changing questions, labels, aliases, mappings or
+reprompts needs no model rebuild. Dynamic Entities supply values for
+`Selections` (for example “the woods” or “I choose the woods”), not new
+utterance patterns. Add samples and rebuild for new sentence frames or
+intents. Alexa may still mishear speech or route it to a different intent.
+
 ### Wait for yes or no, or a book title
 
 Integration 0.1.4 works with the existing 0.1.3 skill. `ask_question` starts
