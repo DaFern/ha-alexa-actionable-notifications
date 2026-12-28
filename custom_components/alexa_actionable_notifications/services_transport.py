@@ -1,5 +1,7 @@
 """Authenticated HA services only; no HTTP routes, credentials or speaker maps."""
 
+from xml.sax.saxutils import escape
+
 import probatio
 
 from homeassistant.const import ATTR_CONFIG_ENTRY_ID, EVENT_HOMEASSISTANT_STOP
@@ -10,6 +12,7 @@ from homeassistant.helpers import config_validation as cv, entity_registry, serv
 from .bridge.actionable_offers import (
     CONF_INVOCATION, PRIVATE_PUBLISHED, STORE, OfferError, OfferRegistry, invocation_name,
 )
+from .bridge.spoken_choice_contract import plain
 from .const import DOMAIN
 
 
@@ -18,22 +21,37 @@ def registry(hass):
     return hass.data.setdefault(STORE, OfferRegistry())
 
 
-async def async_send_offer(hass, entry, *, text, event_id, alexa_device,
-                           choices=None, ttl=90, context=None, on_publish=None, options=None,
-                           read_options=True, dialogue=None, whisper=False, confirmation=None,
-                           on_reply=None):
-    """Shared implementation for generic callers and the listen-first broker."""
-    name = invocation_name(entry.data[CONF_INVOCATION])
+def _speaker(hass, alexa_device):
     record = entity_registry.async_get(hass).async_get(alexa_device)
     if record is None or record.platform != "alexa_media" or record.domain != "media_player":
         raise OfferError("Target must be a registered Alexa Media Player speaker")
     state = hass.states.get(alexa_device)
     if state is None or state.state in ("unknown", "unavailable"):
         raise OfferError("Target speaker is unavailable")
+    return record.id
+
+
+def _recheck(hass, entry, target, speaker):
+    if (service.async_get_config_entry(hass, DOMAIN, entry.entry_id) is not entry
+            or _speaker(hass, target) != speaker):
+        raise OfferError("Notification target changed")
+
+
+async def async_send_offer(hass, entry, *, text, event_id, alexa_device,
+                           choices=None, ttl=90, context=None, on_publish=None, options=None,
+                           read_options=True, dialogue=None, whisper=False, confirmation=None,
+                           on_reply=None, silent_acknowledgement=False, cancelled=None):
+    """Shared implementation for generic callers and the listen-first broker."""
+    name = invocation_name(entry.data[CONF_INVOCATION])
+    speaker = _speaker(hass, alexa_device)
     store = registry(hass)
-    token = store.publish(entry.entry_id, alexa_device, text, event_id, choices, ttl,
-                          options=options, read_options=read_options, dialogue=dialogue,
-                          whisper=whisper, confirmation=confirmation, on_reply=on_reply)
+    async with store.dispatch(entry.entry_id, alexa_device, cancelled=cancelled):
+        _recheck(hass, entry, alexa_device, speaker)
+        token = store.publish(entry.entry_id, alexa_device, text, event_id, choices, ttl,
+                              options=options, read_options=read_options, dialogue=dialogue,
+                              whisper=confirmation.quiet() if confirmation else whisper,
+                              confirmation=confirmation, on_reply=on_reply,
+                              silent_acknowledgement=silent_acknowledgement)
     try:
         if on_publish is not None:
             on_publish(token)
@@ -71,11 +89,48 @@ def async_setup_transport_services(hass):
                 hass, entry, text=call.data["text"], event_id=call.data["event_id"],
                 alexa_device=call.data["alexa_device"], choices=call.data.get("choices"),
                 ttl=call.data["ttl"], context=call.context, whisper=call.data["whisper"],
+                silent_acknowledgement=call.data["silent_acknowledgement"],
             )
         except OfferError as err:
             raise ServiceValidationError(str(err)) from None
         except Exception:
             raise HomeAssistantError("Could not submit correlated notification") from None
+
+    async def speak(call):
+        entry = service.async_get_config_entry(hass, DOMAIN, call.data[ATTR_CONFIG_ENTRY_ID])
+        target = call.data["alexa_device"]
+        text = call.data["text"]
+        if not plain(text, 250):
+            raise ServiceValidationError("Use 1–250 characters of plain text")
+        message = escape(text)
+        if call.data["whisper"]:
+            message = f'<amazon:effect name="whispered">{message}</amazon:effect>'
+        store = registry(hass)
+        try:
+            speaker = _speaker(hass, target)
+            async with store.dispatch(entry.entry_id, target, speech=True):
+                _recheck(hass, entry, target, speaker)
+                try:
+                    await hass.services.async_call(
+                        "notify", "alexa_media",
+                        {"target": target, "message": message, "data": {"type": "tts", "method": "speak"}},
+                        blocking=True, context=call.context,
+                    )
+                finally:
+                    # AMP queues speech in the background, even on uncertain completion.
+                    store.protect(target)
+        except OfferError as err:
+            raise ServiceValidationError(str(err)) from None
+
+    service.async_register_admin_service(
+        hass, DOMAIN, "speak_follow_up", speak,
+        schema=probatio.Schema({
+            probatio.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
+            probatio.Required("alexa_device"): cv.entity_id,
+            probatio.Required("text"): cv.string,
+            probatio.Optional("whisper", default=False): cv.boolean,
+        }),
+    )
 
     def identity(call):
         # HA supplies this principal after REST authentication. No owner/user_id
@@ -121,6 +176,7 @@ def async_setup_transport_services(hass):
         ("send_actionable_notification", send, {
             probatio.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
             probatio.Optional("whisper", default=False): cv.boolean,
+            probatio.Optional("silent_acknowledgement", default=False): cv.boolean,
             probatio.Required("text"): cv.string,
             probatio.Required("event_id"): cv.string,
             probatio.Required("alexa_device"): cv.entity_id,

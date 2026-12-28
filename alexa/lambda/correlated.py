@@ -105,6 +105,8 @@ class Client:
         result = self.call("reply_actionable_offer", body)
         if result.get("status") != "delivered":
             raise ValueError("Reply rejected")
+        if response_type != "ResponseNone" and state.get("silent_acknowledgement") is True:
+            self.hi.attributes_manager.request_attributes["suppress_ack"] = True
         if self.observe and response_type != "ResponseNone":
             self.observe("answered")
         return "Okay"
@@ -180,6 +182,11 @@ def notification_voice(handle):
 
         before = quiet()
         result = handle(self, handler_input, *args, **kwargs)
+        # Only a delivered answer may suppress the closing line. Keep prompts,
+        # errors, session termination and dynamic-entity cleanup intact.
+        if (result.should_end_session is True
+                and handler_input.attributes_manager.request_attributes.get("suppress_ack") is True):
+            result.output_speech = None
         if quiet() or (KEY not in attrs and before):
             for part in (result, result.reprompt):
                 speech = getattr(part, "output_speech", None)
@@ -288,6 +295,7 @@ class RequestHandler(AbstractRequestHandler):
                     or type(remaining) not in (int, float) or not 0 < remaining <= 180):
                 return terminal(hi)
             attrs[KEY] = dict(offer_id=token, identity=identity(hi), terminal=False,
+                              silent_acknowledgement=acquired.get("silent_acknowledgement") is True,
                               whisper=voice_settings(acquired, packet),
                               expires=time.time() + remaining, packet=packet)
             if packet.get("v") == 4:

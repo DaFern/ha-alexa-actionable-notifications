@@ -21,6 +21,35 @@ WHISPER = '<amazon:effect name="whispered">'
 
 
 class Conversations(unittest.TestCase):
+    def test_silent_acknowledgement_only_after_successful_delivery(self):
+        for settings, intent, slots in [
+            ({}, "AMAZON.YesIntent", {}), ({}, "AMAZON.NoIntent", {}),
+            ({}, "Duration", {"Durations": "PT5M"}), ({}, "Number", {"Numbers": "90"}),
+            (dict(choices=["Sunrise", "Sunset"]), "Number", {"Numbers": "1"}),
+            (dict(options=BEACONS), "Select", {"Selections": "gold"}),
+        ]:
+            with self.subTest(settings=settings, intent=intent):
+                d = Dialogue()
+                first = d.open("Ready?", whisper=True, silent_acknowledgement=True, **settings)
+                self.assertIn(WHISPER, first.output_speech.ssml)
+                d.attrs = json.loads(json.dumps(d.attrs))
+                reply = d.turn(intent, **slots)
+                self.assertTrue(reply.should_end_session)
+                self.assertIsNone(reply.output_speech)
+                self.assertEqual(len(d.events), 1)
+                if settings:
+                    self.assertEqual(reply.directives[0].update_behavior.value, "CLEAR")
+                d.open("Next?")
+                self.assertIsNotNone(d.turn("AMAZON.YesIntent").output_speech)
+
+        d = Dialogue()
+        d.open("Ready?", silent_acknowledgement=True)
+        self.assertIsNotNone(d.turn("AMAZON.HelpIntent").reprompt)
+        self.assertIsNotNone(d.turn("AMAZON.CancelIntent").output_speech)
+        d.open("Pick", silent_acknowledgement=True, options=BEACONS)
+        d.registry.revoke(d.offer)
+        self.assertIn("couldn't send", d.turn("Select", Selections="gold").output_speech.ssml)
+
     def test_two_stories_share_one_handler(self):
         d = Dialogue()
         d.open("Which beacon?", options=BEACONS, read_options=False, dialogue=RULES)
@@ -162,12 +191,16 @@ class Conversations(unittest.TestCase):
         for field in who:
             with self.assertRaises(OfferError):
                 store.complete(first, **dict(who, **{field: "changed"}), **answer)
+        self.assertFalse(store.cooldowns)
         store.complete(first, **who, **answer)
+        now[0] = 2
         with self.assertRaises(OfferError):
             store.complete(first, **who, **answer)
+        self.assertEqual(store.cooldowns, {"media_player.one": 5})
         now[0] = 91
         with self.assertRaises(OfferError):
             store.claim(second, request="r", **who)
+        self.assertFalse(store.cooldowns)
 
     def test_lambda_round_trip(self):
         """Call the deployed entry point shape; replace just the HTTP boundary."""

@@ -3,6 +3,8 @@
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
+import asyncio
+from contextlib import asynccontextmanager
 import json
 import math
 import re
@@ -19,10 +21,15 @@ CONF_INVOCATION = "skill_invocation_name"
 STORE = "alexa_actionable_notifications_offers"
 MAX_BYTES = 16384
 MAX_ENTRIES = 128
+ECHO_COOLDOWN = 5.0
 
 
 class OfferError(Exception):
     """Messages are fixed, never tokens, prompts, URLs or credentials."""
+
+
+class EchoBusy(OfferError):
+    """Another dispatch already owns this speaker."""
 
 
 def bounded_string(value, maximum=1024):
@@ -79,6 +86,7 @@ class Offer:
     packet: dict
     expires: float
     whisper: bool = False
+    silent_acknowledgement: bool = False
     phase: str = "pending"
     binding: tuple | None = None
     owner: str | None = None
@@ -94,20 +102,67 @@ class OfferRegistry:
         self.clock, self.random_below = clock, random_below
         self.capacity = capacity
         self.offers = {}
+        self.cooldowns = {}
+        self.dispatches = {}
         self.closed = False
 
     def _purge(self):
         now = self.clock()
         self.offers = {key: offer for key, offer in self.offers.items() if now < offer.expires}
+        self.cooldowns = {key: end for key, end in self.cooldowns.items() if now < end}
         return now
+
+    def _check_capacity(self, target):
+        # Reserve room for a deadline even if completion immediately removes the offer.
+        targets = self.cooldowns.keys() | self.dispatches.keys()
+        targets.update(offer.target for offer in self.offers.values())
+        if target not in targets and len(targets) >= self.capacity:
+            raise OfferError("Notification capacity reached")
+
+    @asynccontextmanager
+    async def dispatch(self, entry_id, target, *, cancelled=None, speech=False):
+        """Reserve one outbound slot per Echo. Never wait on the reply path."""
+        if self.closed:
+            raise OfferError("Notification transport is stopping")
+        self._purge()
+        self._check_capacity(target)
+        if target in self.dispatches or (speech and any(
+                o.target == target and o.phase in ("pending", "claimed") for o in self.offers.values())):
+            raise EchoBusy("Echo is busy")
+        stop = asyncio.get_running_loop().create_future()
+        self.dispatches[target] = (entry_id, stop)
+        try:
+            signals = [stop] if cancelled is None else [stop, cancelled]
+            while True:
+                if any(signal.done() for signal in signals):
+                    raise OfferError("Dispatch cancelled")
+                remaining = self.cooldowns.get(target, 0) - self.clock()
+                if remaining <= 0:
+                    break
+                await asyncio.wait(signals, timeout=remaining, return_when=asyncio.FIRST_COMPLETED)
+            yield
+        finally:
+            self.dispatches.pop(target)
+            stop.cancel()
+
+    def protect(self, target):
+        if not self.closed:
+            self.cooldowns[target] = self.clock() + ECHO_COOLDOWN
+
+    def _finish(self, offer):
+        # HA may resume listeners before the skill even returns its terminal speech.
+        offer.phase = "completed"
+        self.protect(offer.target)
 
     def publish(self, entry_id, target, text, event_id, choices=None, ttl=90, *,
                 options=None, read_options=True, dialogue=None, whisper=False, confirmation=None,
-                on_reply=None):
+                on_reply=None, silent_acknowledgement=False):
         if self.closed:
             raise OfferError("Notification transport is stopping")
         if type(whisper) is not bool:
             raise OfferError("Whisper must be a boolean")
+        if type(silent_acknowledgement) is not bool:
+            raise OfferError("Silent acknowledgement must be a boolean")
         packet = make_packet(text, event_id, choices, options=options,
                              read_options=read_options, dialogue=dialogue)
         if confirmation is not None:
@@ -122,6 +177,7 @@ class OfferRegistry:
                 or not math.isfinite(ttl) or not 1 <= ttl <= 180):
             raise OfferError("Invalid notification target or lifetime")
         now = self._purge()
+        self._check_capacity(target)
         if len(self.offers) >= self.capacity:
             raise OfferError("Notification capacity reached")
         token = None
@@ -138,6 +194,7 @@ class OfferRegistry:
             if previous.target == target and previous.phase in ("pending", "claimed"):
                 previous.phase = "revoked"
         self.offers[token] = Offer(entry_id, target, packet, now + ttl, whisper=whisper,
+                                   silent_acknowledgement=silent_acknowledgement,
                                    confirmation=confirmation, turn_seconds=ttl, on_reply=on_reply)
         return token
 
@@ -165,6 +222,7 @@ class OfferRegistry:
         return {
             "packet": deepcopy(offer.packet),
             "whisper": offer.whisper,
+            "silent_acknowledgement": offer.silent_acknowledgement,
             "expires_in": max(0, offer.expires - self.clock()),
         }
 
@@ -217,7 +275,7 @@ class OfferRegistry:
                 result = {"status": "declined"}
             else:
                 raise OfferError("Confirmation unavailable")
-            offer.phase = "completed"
+            self._finish(offer)
             offer.confirmation.deliver(result)
             return {"event_id": offer.packet["event"], "event_response_type": response_type,
                     "event_response": response, "event_status": result["status"]}
@@ -272,7 +330,7 @@ class OfferRegistry:
                 raise OfferError("Invalid person identity")
             event["event_person_id"] = person
         # Retire BEFORE event dispatch. No second completion/event can pass.
-        offer.phase = "completed"
+        self._finish(offer)
         if offer.on_reply is not None and emit:
             # Only the authenticated completion of this offer can satisfy a waiting question.
             offer.on_reply(event)
@@ -288,10 +346,16 @@ class OfferRegistry:
             offer.phase = "revoked"
 
     def revoke_entry(self, entry_id):
+        for owner, stop in self.dispatches.values():
+            if owner == entry_id:
+                stop.cancel()
         for offer in self.offers.values():
             if offer.entry_id == entry_id and offer.phase in ("pending", "claimed"):
                 offer.phase = "revoked"
 
     def shutdown(self):
         self.closed = True
+        for _, stop in self.dispatches.values():
+            stop.cancel()
+        self.cooldowns.clear()
         self.offers.clear()

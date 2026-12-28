@@ -15,7 +15,7 @@ WHISPER = '<amazon:effect name="whispered">'
 
 
 class Confirmed(unittest.TestCase):
-    def start(self, *, quiet=False, options=None, locale="en-GB"):
+    def start(self, *, quiet=False, options=None, locale="en-GB", silent=False):
         self.results = []
         self.resets = []
         self.quiet = quiet
@@ -23,11 +23,22 @@ class Confirmed(unittest.TestCase):
                             lambda: self.resets.append(True), self.results.append)
         d = Dialogue(locale)
         first = d.open("Which one?" if options else "How much?", confirmation=flow,
-                       options=options, read_options=False, whisper=quiet, ttl=45)
+                       options=options, read_options=False, whisper=quiet, ttl=45,
+                       silent_acknowledgement=silent)
         self.assertFalse(first.should_end_session)
         self.assertEqual(quiet, WHISPER in first.output_speech.ssml)
         d.attrs = json.loads(json.dumps(d.attrs))
         return d
+
+    def test_silent_confirmation_keeps_readback_and_guards_only_terminal_turn(self):
+        d = self.start(quiet=True, silent=True)
+        self.assertIn("You said 50", d.turn("Number", Numbers="50").output_speech.ssml)
+        self.assertFalse(d.registry.cooldowns)
+        answer = d.turn("AMAZON.YesIntent")
+        self.assertTrue(answer.should_end_session)
+        self.assertIsNone(answer.output_speech)
+        self.assertEqual(self.results, [{"status": "confirmed", "number": "50"}])
+        self.assertIn("media_player.mock", d.registry.cooldowns)
 
     def test_number_yes_same_session(self):
         for locale in ("en-GB", "en-US", "en-CA", "en-AU", "en-IN"):

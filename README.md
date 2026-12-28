@@ -9,7 +9,7 @@ app** and **English Alexa interaction model**. Host the skill on Home
 Assistant OS, or use the same skill code on AWS Lambda. Each household creates
 its own development skill in the Alexa Developer Console.
 
-**App 0.1.7 and integration 0.1.5 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
+**App 0.1.8 and integration 0.1.6 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
 tests. Verify the model build and an Echo conversation for your locale.
 Version 0.1.0 accepts UK English only. The five-locale guide and handler
 must be used together for other English locales.
@@ -109,6 +109,56 @@ defaults to 35 seconds (1–90). Check `status` first: only `answered` includes
 `option_id` and `option_label`. Other outcomes include `busy`, `cancelled`,
 `invalid_answer`, `timeout`, `error` and `launch_failed`.
 
+### Speak or ask again after an answer
+
+Integration 0.1.6 delivers answers and events immediately. Save or act on the
+validated result first. A new question on the same Echo automatically waits
+out the remainder of five seconds from the authenticated final reply. Other
+Echoes can continue independently. Read-backs and clarifications within the
+same conversation do not wait.
+
+For a custom closing line, set `silent_acknowledgement: true` on the question,
+then call `speak_follow_up` on the same Echo after the action succeeds:
+
+```yaml
+sequence:
+  - action: alexa_actionable_notifications.ask_question
+    data:
+      config_entry_id: "REPLACE_WITH_ENTRY_ID"
+      alexa_device: media_player.example_echo
+      text: "Would you like the reading light on?"
+      silent_acknowledgement: true
+    response_variable: answer
+  - condition: template
+    value_template: "{{ answer.status == 'answered' and answer.event_response == 'ResponseYes' }}"
+  - action: light.turn_on
+    target:
+      entity_id: light.example_reading_light
+  - action: alexa_actionable_notifications.speak_follow_up
+    data:
+      config_entry_id: "REPLACE_WITH_ENTRY_ID"
+      alexa_device: media_player.example_echo
+      text: "Enjoy your book."
+      whisper: true
+```
+
+All four question actions accept `silent_acknowledgement` (default `false`).
+It needs app 0.1.8 or the corresponding Lambda code; older hosts still
+acknowledge answers. It suppresses only the closing line after a delivered
+answer, including a final yes or no. Quiet v3 dialogues stay quiet. The
+cooldown works with older hosts too and still applies to silent replies.
+
+`speak_follow_up` takes 1–250 characters of plain text. It waits only for
+the remaining cooldown, submits speech once, then guards the Echo for another
+five seconds. A competing dispatch or an open question makes speech fail
+as busy. A waiting question's `timeout` includes any cooldown. For
+`send_actionable_notification`, the offer's `ttl` starts at publication.
+
+This timing reduces overlap while Alexa closes a session. It cannot confirm
+session closure or playback. Direct `notify.alexa_media` and `play_media`
+calls bypass the guard. Use `speak_follow_up` for protected speech; avoid
+automatically retrying an uncertain submission.
+
 ### Ask a follow-up in the same turn
 
 This uses the v3 dialogue rules. The question and custom
@@ -194,8 +244,9 @@ a superseding offer or an explicit non-answer also cancels the question.
 
 In **Developer Tools → Events**, start listening to
 `alexa_actionable_notification` **before** sending the following action.
-Use a fresh `event_id` for each call. This action returns immediately with
-`status: submitted` and `offer_id`; submission does not confirm playback.
+Use a fresh `event_id` for each call. After any cooldown, this action returns
+`status: submitted` and `offer_id` without waiting for an answer. Submission
+does not confirm playback.
 
 ```yaml
 action: alexa_actionable_notifications.send_actionable_notification

@@ -11,7 +11,9 @@ from homeassistant.core import SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, service
 
-from .bridge.actionable_offers import PRIVATE_PUBLISHED, Confirmation, OfferError, make_packet as question_packet
+from .bridge.actionable_offers import (
+    PRIVATE_PUBLISHED, Confirmation, EchoBusy, OfferError, make_packet as question_packet,
+)
 from .const import DOMAIN
 from .services_transport import async_send_offer, registry
 from .bridge.spoken_choice_contract import ChoiceError, make_packet, match_event
@@ -165,7 +167,9 @@ def async_setup_spoken_services(hass):
                     choices=choices, on_reply=on_reply if question or dialogue else None,
                     alexa_device=target, options=call.data.get("options"),
                     read_options=call.data.get("read_options", False),
-                    dialogue=call.data.get("dialogue"), whisper=quiet(), confirmation=flow,
+                    dialogue=call.data.get("dialogue"), whisper=call.data["whisper"], confirmation=flow,
+                    silent_acknowledgement=call.data.get("silent_acknowledgement", False),
+                    cancelled=future,
                     ttl=seconds if confirmed or question else seconds + 10, context=call.context,
                     on_publish=lambda token: owned.update(offer_id=token),
                 )
@@ -174,9 +178,12 @@ def async_setup_spoken_services(hass):
             return {"status": "timeout", "event_id": event_id}
         except asyncio.CancelledError:
             raise
+        except EchoBusy:
+            return {"status": "busy"}
         except Exception:
             # A playback change or reply may have won while launch was in flight.
-            if (question or dialogue) and future.done() and not future.cancelled():
+            if future.done() and not future.cancelled() and (
+                    question or dialogue or future.result().get("status") == "cancelled"):
                 return future.result()
             return {"status": "launch_failed", "event_id": event_id}
         finally:
@@ -193,6 +200,7 @@ def async_setup_spoken_services(hass):
         probatio.Required("alexa_device"): cv.entity_id,
         probatio.Required("text"): cv.string,
         probatio.Optional("whisper", default=False): cv.boolean,
+        probatio.Optional("silent_acknowledgement", default=False): cv.boolean,
     }
     options = [{
         probatio.Required("id"): cv.string,

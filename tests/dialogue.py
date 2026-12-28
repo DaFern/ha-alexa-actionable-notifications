@@ -43,18 +43,16 @@ class Dialogue:
                 response_builder=ResponseFactory())
         binding = dict(owner="owner", **correlated.identity(hi))
 
-        def post(response, response_type, event_status=None):
-            state = self.attrs[correlated.KEY]
-            state["terminal"] = True
-            self.events.append(self.registry.complete(state["offer_id"], **binding,
-                response=response, response_type=response_type, status=event_status))
-            return "Okay"
-
-        def propose(action, body):
+        def call(action, body):
             assert action == "reply_actionable_offer"
-            assert body.pop("status") == "proposed"
-            return self.registry.propose(body.pop("offer_id"), owner="owner", **body)
+            token = body.pop("offer_id")
+            if body.get("status") == "proposed":
+                body.pop("status")
+                return self.registry.propose(token, owner="owner", **body)
+            self.events.append(self.registry.complete(token, owner="owner", **body))
+            return {"status": "delivered"}
 
         client = NS(claim=lambda token: self.registry.claim(token, request="request", **binding),
-                    post_ha_event=post, call=propose)
+                    hi=hi, observe=None, call=call)
+        client.post_ha_event = correlated.Client.post_ha_event.__get__(client)
         return correlated.RequestHandler(lambda _: client).handle(hi)

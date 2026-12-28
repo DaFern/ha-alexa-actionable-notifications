@@ -23,6 +23,10 @@ send_actionable_notification:
       default: false
       selector:
         boolean:
+    silent_acknowledgement:
+      default: false
+      selector:
+        boolean:
     ttl:
       default: 90
       selector:
@@ -68,6 +72,10 @@ ask_question:
       default: false
       selector:
         boolean:
+    silent_acknowledgement:
+      default: false
+      selector:
+        boolean:
     timeout:
       default: 35
       selector:
@@ -103,6 +111,10 @@ ask_spoken_choice:
     dialogue:
       selector:
         object:
+    silent_acknowledgement:
+      default: false
+      selector:
+        boolean:
     whisper:
       default: false
       selector:
@@ -142,6 +154,10 @@ ask_confirmed_answer:
       default: false
       selector:
         boolean:
+    silent_acknowledgement:
+      default: false
+      selector:
+        boolean:
     quiet_entities:
       selector:
         entity:
@@ -153,6 +169,27 @@ ask_confirmed_answer:
           min: 1
           max: 90
           unit_of_measurement: "s"
+speak_follow_up:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: alexa_actionable_notifications
+    alexa_device:
+      required: true
+      selector:
+        entity:
+          integration: alexa_media
+          domain: media_player
+    text:
+      required: true
+      selector:
+        text:
+    whisper:
+      default: false
+      selector:
+        boolean:
 claim_actionable_offer:
   name: "Claim one offer (skill only)"
   description: "Bind a pending offer to one authenticated Alexa session."

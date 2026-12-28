@@ -12,6 +12,16 @@
     "abort": {"single_instance_allowed": "This integration is already configured."}
   },
   "services": {
+    "speak_follow_up": {
+      "name": "Speak after a question",
+      "description": "Wait out the Echo’s five-second cooldown, then submit a short message through Alexa Media Player.",
+      "fields": {
+        "config_entry_id": {"name": "Notification integration", "description": "Choose the configured skill."},
+        "alexa_device": {"name": "Echo", "description": "Use the same speaker as the question."},
+        "text": {"name": "Message", "description": "Plain text, up to 250 characters."},
+        "whisper": {"name": "Whisper", "description": "Whisper this message."}
+      }
+    },
     "send_actionable_notification": {
       "name": "Send a question",
       "description": "Submit a question and listen for its alexa_actionable_notification event.",
@@ -21,6 +31,7 @@
         "text": {"name": "Question", "description": "The plain text Alexa should say."},
         "event_id": {"name": "Event ID", "description": "Use a different ID for every question."},
         "whisper": {"name": "Whisper", "description": "Whisper the question, reprompts and acknowledgements."},
+        "silent_acknowledgement": {"name": "Silent acknowledgement", "description": "Skip the closing line after a delivered answer. Requires the updated skill."},
         "ttl": {"name": "Lifetime", "description": "Seconds before the offer expires."},
         "choices": {"name": "Legacy book titles", "description": "One to five titles. Requires an event ID of cb followed by 16 lowercase hexadecimal digits."}
       }
@@ -37,6 +48,7 @@
         "cancel_on_playback": {"name": "Playback guard", "description": "Cancel if this player is playing or starts playing."},
         "cancel_on_title_change": {"name": "Watch Echo title", "description": "Cancel if the Echo's media title changes."},
         "whisper": {"name": "Whisper", "description": "Whisper the question and replies."},
+        "silent_acknowledgement": {"name": "Silent acknowledgement", "description": "Skip the closing line after a delivered answer. Requires the updated skill."},
         "timeout": {"name": "Timeout", "description": "Maximum seconds to wait, including launch."}
       }
     },
@@ -50,6 +62,7 @@
         "confirmation": {"name": "Read-back", "description": "Include {answer} once and ask a yes or no question."},
         "options": {"name": "Options", "description": "One to five objects with id, label and optional synonyms. Omit for a number."},
         "whisper": {"name": "Always whisper", "description": "Whisper throughout the conversation."},
+        "silent_acknowledgement": {"name": "Silent acknowledgement", "description": "Keep the read-back but skip the closing line after yes or no. Requires the updated skill."},
         "quiet_entities": {"name": "Quiet hours", "description": "Whisper if any selected entity is on. Checked again before read-back."},
         "timeout": {"name": "Timeout per turn", "description": "Maximum seconds per answer, including launch on the first turn."}
       }
@@ -65,6 +78,7 @@
         "read_options": {"name": "Read options", "description": "Add the labels to the question. Turn off for dialogue."},
         "dialogue": {"name": "Dialogue rules", "description": "Set reprompt, yes, no, unsure and retry_only to use a custom clarification."},
         "whisper": {"name": "Whisper", "description": "Whisper all spoken parts of this exchange."},
+        "silent_acknowledgement": {"name": "Silent acknowledgement", "description": "Skip the closing line after a delivered answer. Requires the updated skill."},
         "timeout": {"name": "Timeout", "description": "Maximum seconds to wait, including launch."}
       }
     },
