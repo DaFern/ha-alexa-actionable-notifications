@@ -150,6 +150,26 @@ In step 7:
 
 ### Troubleshooting
 
+App 0.1.9 and the corresponding Lambda code accept numbers from `value` or
+`slotValue` of type `Simple`. Two different values or a list are not a
+single answer. Check the app's **Log** tab or Lambda's CloudWatch logs for
+`notification_skill` summaries around the time of the question:
+
+- `turn=open ha=claimed` (with other fields in between) means the skill
+  obtained the question. Look for a separate `turn=number` or `turn=fallback`.
+  No second summary means there is no evidence of a completed second request.
+- `number=legacy`, `nested` or `both` identifies the input format. `missing`,
+  `invalid`, `unsupported` or `conflict` means no number was submitted.
+- `ha=confirming` means a read-back is pending. `action=reply ha=delivered`
+  means Home Assistant accepted the answer. It does not verify that a
+  downstream script saved anything or that the Echo closed its session.
+- `ha=transport_error` leaves delivery uncertain. Check Home Assistant before
+  repeating the action. `result=verification_failed` means the app rejected
+  a callback before dispatch; these warnings are limited to one per minute.
+
+`session` describes what the skill asked Alexa to do; `ms` measures handler
+time. These summaries omit questions, answers, identifiers and credentials.
+
 - **Prepare** checks for a loaded Alexa Media Player account and available
   individual Echo speakers, excluding groups and Fire TV devices. Check
   **Settings → Devices & services** for account or setup errors. If you

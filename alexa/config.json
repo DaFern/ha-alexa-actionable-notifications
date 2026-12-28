@@ -1,7 +1,7 @@
 {
   "name": "Alexa Actionable Notifications",
   "slug": "alexa_notifications",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Host the Alexa skill locally and set it up through Home Assistant.",
   "url": "https://github.com/DaFern/ha-alexa-actionable-notifications/tree/main/alexa",
   "arch": ["amd64", "aarch64"],

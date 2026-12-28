@@ -14,6 +14,7 @@ from waitress import create_server
 from correlated import LOCALES
 from notification_skill import build_handler
 from self_config import SelfConfig
+from skill_diagnostics import verification_failed
 from verification import Verifier
 
 HERE = Path(__file__).resolve().parent
@@ -194,6 +195,7 @@ def public_app(values, observe=None):
                 raise ValueError("Incomplete body")
             event = verifier.verify(body, env)
         except Exception:
+            verification_failed()
             return response(start, "400 Bad Request")
         if observe:
             observe("signed")

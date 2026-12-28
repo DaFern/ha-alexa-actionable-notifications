@@ -9,7 +9,7 @@ app** and **English Alexa interaction model**. Host the skill on Home
 Assistant OS, or use the same skill code on AWS Lambda. Each household creates
 its own development skill in the Alexa Developer Console.
 
-**App 0.1.8 and integration 0.1.6 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
+**App 0.1.9 and integration 0.1.6 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
 tests. Verify the model build and an Echo conversation for your locale.
 Version 0.1.0 accepts UK English only. The five-locale guide and handler
 must be used together for other English locales.

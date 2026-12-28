@@ -21,6 +21,7 @@ from ask_sdk_model.slu.entityresolution import StatusCode
 
 import choices_v1 as choices
 import spoken_choices
+from skill_diagnostics import mark
 
 KEY = "_alexa_actions_correlated_v2"
 TOKEN = re.compile(r"[1-9][0-9]{31}\Z")
@@ -60,9 +61,19 @@ class Client:
         self.endpoint = f"https://{origin.netloc}/api/services/{domain}/"
         self.token = utils.get_account_linking_access_token(hi)
         if not self.token:
+            mark(ha="unlinked")
             raise ValueError("Link the skill to Home Assistant")
 
     def call(self, action, body):
+        if action == "claim_actionable_offer":
+            mark(action="claim")
+        elif body.get("status") == "proposed":
+            mark(action="proposal")
+        elif body.get("response_type") == "ResponseNone":
+            mark(action="no_answer")
+        else:
+            mark(action="reply")
+        mark(ha="transport_error")
         response = urllib3.PoolManager(
             cert_reqs="CERT_REQUIRED",
             timeout=urllib3.Timeout(connect=5.0, read=5.0),
@@ -73,11 +84,24 @@ class Client:
             body=json.dumps(body, allow_nan=False).encode("utf-8"),
             retries=False, redirect=False,
         )
-        if response.status != 200 or len(response.data) > 65536:
+        if response.status != 200:
+            mark(ha="auth_error" if response.status in (401, 403) else "http_error")
+            raise ValueError("Authenticated action rejected")
+        mark(ha="invalid_response")
+        if len(response.data) > 65536:
             raise ValueError("Authenticated action rejected")
         result = json.loads(response.data.decode("utf-8"))["service_response"]
         if not isinstance(result, dict):
             raise ValueError("Invalid authenticated response")
+        if action == "claim_actionable_offer":
+            if isinstance(result.get("packet"), dict):
+                mark(ha="claimed")
+        elif result.get("status") == "confirming":
+            mark(ha="confirming")
+        elif result.get("status") == "delivered":
+            mark(ha="delivered")
+        else:
+            mark(ha="rejected")
         return result
 
     def claim(self, token):
@@ -237,7 +261,7 @@ def confirmed_turn(hi, client, state, name, ended):
         option = spoken_choices.selected(hi, packet["options"]) if name == "Select" else None
         value, kind = option["id"] if option else None, "ResponseChoice"
     else:
-        value = utils.get_slot_value(hi, "Numbers") if name == "Number" else None
+        value = choices.number_slot(hi) if name == "Number" else None
         if not (isinstance(value, str) and re.fullmatch(r"[0-9]{1,4}(?:\.[0-9])?", value)
                 and float(value) > 0):
             value = None
@@ -279,13 +303,20 @@ class RequestHandler(AbstractRequestHandler):
         attrs = hi.attributes_manager.session_attributes
         is_intent = utils.is_request_type("IntentRequest")(hi)
         name = utils.get_intent_name(hi) if is_intent else None
+        if utils.is_request_type("SessionEndedRequest")(hi):
+            mark(turn="ended")
+        else:
+            mark(turn={"OpenOffer": "open", "Number": "number",
+                       "AMAZON.FallbackIntent": "fallback"}.get(name, "other"))
         if not isinstance(request.locale, str) or request.locale not in LOCALES:
+            mark(result="unsupported_locale")
             return terminal(hi, "This language is not supported by the notification skill.")
         if name == "OpenOffer":
             # Reject a transformed token rather than stripping/normalizing.
             token = utils.get_slot_value(hi, "OfferToken")
             attrs.clear()
             if not isinstance(token, str) or not TOKEN.fullmatch(token) or token == PROBE:
+                mark(result="invalid_offer")
                 return terminal(hi)
             acquired = self.factory(hi).claim(token)
             packet = acquired["packet"]
@@ -326,6 +357,7 @@ class RequestHandler(AbstractRequestHandler):
                 or not isinstance(state.get("offer_id"), str)
                 or not TOKEN.fullmatch(state["offer_id"])
                 or type(state.get("expires")) not in (int, float)):
+            mark(result="invalid_session")
             return terminal(hi)
         ended = utils.is_request_type("SessionEndedRequest")(hi)
         if state.get("packet", {}).get("v") == 3:
@@ -335,6 +367,7 @@ class RequestHandler(AbstractRequestHandler):
                 return terminal(hi)
         if state.get("packet", {}).get("v") == 4:
             if time.time() >= state["expires"]:
+                mark(result="expired")
                 return terminal(hi)
             return confirmed_turn(hi, self.factory(hi), state, name, ended)
         if spoken_choices.KEY in attrs:
@@ -344,6 +377,7 @@ class RequestHandler(AbstractRequestHandler):
                 lambda handler_input, **ignored: self.factory(handler_input)
             ).handle(hi)
         if time.time() >= state["expires"]:
+            mark(result="expired")
             return terminal(hi)
 
         client = self.factory(hi)
@@ -380,7 +414,9 @@ class RequestHandler(AbstractRequestHandler):
             kind = "ResponseYes" if name == "AMAZON.YesIntent" else "ResponseNo"
             speech = client.post_ha_event(kind, kind)
         elif name == "Number":
-            number = utils.get_slot_value(hi, "Numbers")
+            number = choices.number_slot(hi)
+            if number is None:
+                return terminal(hi, "I couldn't understand that number.")
             speech = client.post_ha_event(number, "ResponseNumeric")
         elif name == "Duration":
             value = utils.get_slot_value(hi, "Durations")
@@ -420,4 +456,5 @@ class ExceptionHandler(AbstractExceptionHandler):
     @notification_voice
     def handle(self, handler_input, exception):
         # Never log raw exceptions, request bodies, IDs, credentials or URLs.
+        mark(result="handler_error")
         return terminal(handler_input, "I couldn't process this notification.")

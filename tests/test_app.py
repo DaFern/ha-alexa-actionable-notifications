@@ -1,10 +1,13 @@
 """Offline HTTPS-termination boundary tests with a disposable signing authority."""
 import base64
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPConnection
+from io import StringIO
 import json
 import sys
 from threading import Thread
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -149,6 +152,41 @@ class App(unittest.TestCase):
             self.assertEqual(self.submit(port)[0], 200)
             self.assertEqual(call.call_count, 2)
             self.assertEqual(evidence, {"signed", "linked"})
+
+    def test_number_diagnostics_across_signed_requests(self):
+        port = self.listen(server.public_app(VALUES))
+        token = "9" * 32
+        claim = {"packet": {"text": "Private question?", "event": "private_event"}, "expires_in": 45}
+        number = {"name": "Numbers", "slotValue": {"type": "Simple", "value": "9876.5"}}
+
+        def response(result):
+            return SimpleNamespace(status=200, data=json.dumps({"service_response": result}).encode())
+
+        for result, expected in [(response({"status": "delivered"}), "delivered"),
+                                 (response({"status": "private_reason"}), "rejected"),
+                                 (SimpleNamespace(status=401), "auth_error"),
+                                 (OSError("private transport details"), "transport_error")]:
+            with self.subTest(expected=expected), redirect_stdout(StringIO()) as output, \
+                    patch.object(correlated.urllib3.PoolManager, "request",
+                                 side_effect=[response(claim), result]) as http:
+                self.event["session"].update(new=True, attributes={})
+                self.event["request"].update(requestId="open-" + expected, intent={
+                    "name": "OpenOffer", "slots": {"OfferToken": {"name": "OfferToken", "value": token}}})
+                first = json.loads(self.submit(port)[1])
+                self.event["session"].update(new=False, attributes=first["sessionAttributes"])
+                self.event["request"].update(requestId="reply-" + expected, intent={
+                    "name": "Number", "slots": {"Numbers": number}})
+                status, raw = self.submit(port)
+                self.assertEqual(status, 200)
+                self.assertTrue(json.loads(raw)["response"]["shouldEndSession"])
+                self.assertEqual(http.call_count, 2)
+                self.assertEqual(json.loads(http.call_args.kwargs["body"])["response"], "9876.5")
+                opened, answered = output.getvalue().splitlines()
+                self.assertRegex(opened, r"^notification_skill turn=open number=none action=claim "
+                                         r"ha=claimed result=response_ready session=open ms=\d+$")
+                outcome = "response_ready" if expected == "delivered" else "handler_error"
+                self.assertRegex(answered, r"^notification_skill turn=number number=nested action=reply "
+                                           rf"ha={expected} result={outcome} session=close ms=\d+$")
 
     def test_reject_unverified_requests_before_dispatch(self):
         with patch.object(server, "build_handler") as builder:

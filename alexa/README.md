@@ -49,6 +49,8 @@ Use an 8-second timeout. In **Configuration → Environment variables** set:
 Add an **Alexa Skills Kit** trigger with **Skill ID verification** enabled
 and the same skill ID. In the Alexa console choose **Endpoint → AWS Lambda
 ARN**, enter the ARN for your function, and save. Keep request logging off.
+The handler emits [content-free turn summaries](DOCS.md#troubleshooting)
+to CloudWatch without needing raw request logging.
 
 For an existing installation, keep the skill's invocation name and `HA_DOMAIN`
 setting. Each Lambda deployment talks to **one** backend. The skill never

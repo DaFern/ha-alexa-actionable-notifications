@@ -1,5 +1,6 @@
 """Book choices v1; per-request transport, per-session correlation."""
 
+import math
 import re
 import time
 import unicodedata
@@ -8,11 +9,12 @@ from xml.sax.saxutils import escape
 import ask_sdk_core.utils as ask_utils
 from ask_sdk_core.dispatch_components import AbstractRequestHandler, AbstractExceptionHandler
 from ask_sdk_model.dialog import DynamicEntitiesDirective
-from ask_sdk_model import SessionEndedReason
+from ask_sdk_model import SessionEndedReason, SimpleSlotValue
 from ask_sdk_model.er.dynamic import (
     Entity, EntityListItem, EntityValueAndSynonyms, UpdateBehavior,
 )
 from ask_sdk_model.slu.entityresolution import StatusCode
+from skill_diagnostics import mark
 
 SESSION_KEY = "_alexa_actions_choices_v1"
 EVENT_RE = re.compile(r"cb[0-9a-f]{16}\Z")
@@ -206,6 +208,36 @@ def selected_title(handler_input, choices):
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
+def number_slot(handler_input):
+    """Read one unambiguous ASK number, preserving its original string."""
+    slot = ask_utils.get_slot(handler_input, "Numbers")
+    value = getattr(slot, "value", None)
+    nested = getattr(slot, "slot_value", None)
+    if nested is not None:
+        if not isinstance(nested, SimpleSlotValue):
+            mark(number="unsupported")
+            return None
+        if value is not None and nested.value is not None and value != nested.value:
+            mark(number="conflict")
+            return None
+        if value is None:
+            value = nested.value
+            source = "nested"
+        else:
+            source = "both" if nested.value is not None else "legacy"
+    else:
+        source = "legacy"
+    if value is None:
+        mark(number="missing")
+        return None
+    if (not isinstance(value, str) or not re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?", value)
+            or not math.isfinite(float(value))):
+        mark(number="invalid")
+        return None
+    mark(number=source)
+    return value
+
+
 def ordinal_title(handler_input, offered):
     """Use only an explicit in-range ordinal/number in this immutable offer."""
     if ask_utils.is_intent_name("AMAZON.SelectIntent")(handler_input):
@@ -214,7 +246,7 @@ def ordinal_title(handler_input, offered):
             return None
         value = ask_utils.get_slot_value(handler_input, "ListPosition")
     elif ask_utils.is_intent_name("Number")(handler_input):
-        value = ask_utils.get_slot_value(handler_input, "Numbers")
+        value = number_slot(handler_input)
     else:
         return None
     if not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]?", value):

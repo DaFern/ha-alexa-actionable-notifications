@@ -2,6 +2,7 @@
 from ask_sdk_core.skill_builder import SkillBuilder
 
 import correlated
+from skill_diagnostics import trace
 
 
 def build_handler(skill_id, ha_url, domain, observe=None):
@@ -15,4 +16,4 @@ def build_handler(skill_id, ha_url, domain, observe=None):
     builder.skill_id = skill_id
     builder.add_request_handler(correlated.RequestHandler(client))
     builder.add_exception_handler(correlated.ExceptionHandler())
-    return builder.lambda_handler()
+    return trace(builder.lambda_handler())
