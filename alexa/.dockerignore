@@ -1,6 +1,7 @@
 **
 !app/
 !app/*.py
+!app/model_releases.json
 !app/*.html
 !app/*.js
 !app/*.css

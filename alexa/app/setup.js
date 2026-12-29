@@ -148,6 +148,7 @@ function prepare() {
     invocation_name: el("invocation_name").value.trim().toLowerCase(),
     // New installs use the app default. Preserve the backend on existing installs.
     backend: app.options.backend,
+    model_locale: el("locale").value,
   };
   const {skill_id, ha_url, invocation_name} = options;
   if (!/^amzn1\.ask\.skill\.[a-zA-Z0-9-]{1,128}$/.test(skill_id))
@@ -179,10 +180,64 @@ function prepare() {
 }
 
 function matches(settings, options) {
-  return settings.configured && Object.entries(options).every(([k, v]) => settings.options[k] === v);
+  return settings.configured && Object.entries(options).every(([k, v]) =>
+    (k === "model_locale" ? settings.model_status?.locale : settings.options[k]) === v);
+}
+
+function downloadModel(source, filename) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(source, null, 2)], {type: "application/json"}));
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function buildReport(settings) {
+  const state = settings.model_status;
+  el("buildPanel").hidden = !settings.configured;
+  if (!settings.configured) return;
+  if (!state) {
+    el("buildState").textContent = "Unverified · Model monitoring unavailable";
+    el("buildHelp").hidden = true;
+    return;
+  }
+  const names = {current: "Up to date", failed: "Build failed", building: "Building",
+    rebuild: "Rebuild required", unverified: "Unverified"};
+  const label = state.pending && state.status === "unverified" ? "Model update · Check rebuild" :
+    state.confirmed === "manual" && !state.automatic ? "Manually confirmed" : names[state.status];
+  el("buildState").textContent = `${label} · Model v${state.version} · ${state.locale || "Choose language"}`;
+  el("buildPanel").classList.toggle("warn", state.pending);
+  el("buildDetail").textContent = state.detail + " " + state.warning;
+  el("buildTime").textContent = state.automatic && state.checked ?
+    `Last check: ${new Date(state.checked).toLocaleString()}` : "";
+  el("buildHelp").hidden = !state.locale;
+  el("buildNotice").textContent = `${settings.options.invocation_name} · ${state.notice}`;
+  el("buildCheck").hidden = !state.automatic || !state.locale;
+  el("buildAck").hidden = state.automatic || state.confirmed === "manual" || state.status !== "unverified";
+  el("activeDownload").onclick = () => {
+    const active = structuredClone(model);
+    active.interactionModel.languageModel.invocationName = settings.options.invocation_name;
+    downloadModel(active, `${state.locale}.json`);
+  };
+}
+
+async function modelAction(action) {
+  const feedback = el("buildFeedback");
+  try {
+    const state = await load("./model-action", {
+      method: "POST", headers: {"Content-Type": "application/json", "X-Setup-Boot": app.boot},
+      body: JSON.stringify({action}),
+    });
+    buildReport({...app, model_status: state});
+    feedback.textContent = action === "check" ? "Check requested. Results refresh automatically." :
+      "Confirmation saved for this model only.";
+  } catch {
+    feedback.textContent = "Could not confirm the request. Reopen the guide and check the status.";
+  }
 }
 
 function report(settings) {
+  buildReport(settings);
   el("status").textContent = !settings.running ? "Listener unavailable" :
     settings.configured ? "App configured · See test results in step 7" : "Setup required";
   const checks = {
@@ -204,8 +259,7 @@ function report(settings) {
 
 function show(index) {
   if (!app || !model || applying) return;
-  // Returning users can test the running configuration without reselecting
-  // console-only choices (language and region).
+  // Existing installations can still test before choosing a monitored locale.
   if (needsPreparation() && !ready) index = PREPARE;
   if (index === TEST && !app.configured) index = APPLY;
   let error = index > SKILL && index !== TEST ? prepare() : null;
@@ -404,6 +458,20 @@ async function start() {
   for (const key of ["skill_id", "ha_url", "invocation_name"]) el(key).value = app.options[key];
   for (const [code, label] of Object.entries(app.locales))
     el("locale").add(new Option(`${label} · ${code}`, code));
+  if (app.model_status?.locale) el("locale").value = app.model_status.locale;
+  el("buildCheck").onclick = () => modelAction("check");
+  el("buildAck").onclick = () => modelAction("acknowledge");
+  setInterval(async () => {
+    if (document.hidden || applying || !app.model_status?.automatic) return;
+    try {
+      const updated = await load("./settings.json");
+      if (updated.boot !== app.boot) throw new Error();
+      buildReport(updated);
+      el("buildFeedback").textContent = "";
+    } catch {
+      el("buildFeedback").textContent = "Status may be stale. Reopen the guide.";
+    }
+  }, 15000);
   el("locale").onchange = showLocale;
   el("region").onchange = showClient;
   showLocale();
@@ -431,13 +499,7 @@ async function start() {
   tabs.forEach((tab, i) => tab.onclick = () => show(i));
   el("back").onclick = () => show(current === TEST && !draft ? SKILL : current - 1);
   el("next").onclick = () => show(current + 1);
-  el("download").onclick = () => {
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([JSON.stringify(model, null, 2)], {type: "application/json"}));
-    link.download = el("modelFile").textContent;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  };
+  el("download").onclick = () => downloadModel(model, el("modelFile").textContent);
   document.querySelector("article").hidden = false;
   show(app.configured ? TEST : PREPARE);
 }

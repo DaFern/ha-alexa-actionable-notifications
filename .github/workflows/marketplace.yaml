@@ -9,6 +9,27 @@ permissions:
   contents: "read"
 
 jobs:
+  interaction-model:
+    runs-on: "ubuntu-latest"
+    steps:
+      - uses: "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803"
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: "Check model version and rebuild notice"
+        env:
+          BASE: "${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}"
+        run: |
+          set -eu
+          if [[ "$BASE" =~ ^0+$ ]]; then BASE=HEAD^; fi
+          git rev-parse --verify "$BASE^{commit}"
+          ledger=alexa/app/model_releases.json
+          if git cat-file -e "$BASE:$ledger" 2>/dev/null; then
+            git show "$BASE:$ledger" > "$RUNNER_TEMP/previous.json"
+            python3 alexa/app/model_release.py "$RUNNER_TEMP/previous.json"
+          else
+            python3 alexa/app/model_release.py
+          fi
   marketplace:
     runs-on: "ubuntu-latest"
     steps:

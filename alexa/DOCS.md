@@ -76,10 +76,49 @@ registration and account linking. Use a private development skill.
 | `ha_url` | Home Assistant HTTPS origin, e.g. `https://ha.example.org`. No path or credentials. |
 | `invocation_name` | Must match the integration and built model. Default: `notification helper`. Rebuild the model if changed. |
 | `backend` | The guide uses `alexa_actionable_notifications` automatically on new installations and preserves the existing value on upgrades. |
+| `model_locale` | English locale to monitor. Set in step 2 and save in step 6, or select it in Configuration. |
+| `smapi_client_id`, `smapi_client_secret`, `smapi_refresh_token` | Optional Login with Amazon developer authorisation for automatic checks. |
 
 One app instance serves one skill and one backend. Keep the original invocation
 name when moving a compatible skill from Lambda. There is no fallback to another
 integration. The sending action controls whispering for each question.
+
+## Interaction model updates
+
+The model has its own version. Version 1 is the model with `AMAZON.FallbackIntent`
+already supplied by app 0.1.9. If you built that JSON successfully, confirm it
+once in the guide. Existing installations need to select their language first.
+Only the selected locale is checked; repeat the console build for any others you use.
+
+New model versions raise a banner and a persistent Home Assistant notification.
+Open the app web UI, expand **Model download and rebuild instructions**, review
+any custom edits and follow the steps for your existing development skill.
+Downloading does not confirm a build. Without automatic checks, confirm only
+after **Full Build Successful**. Confirmation is local to the active skill,
+invocation name, language and model version. App-only updates keep it.
+No publishing is required.
+
+### Optional automatic verification
+
+1. Follow Amazon's [Get an access token for SMAPI](https://developer.amazon.com/en-US/docs/alexa/smapi/get-access-token-smapi.html)
+   instructions for the resource owner and client. Use a separate Login with
+   Amazon security profile and the ASK CLI on your own computer. Grant the
+   minimum permissions for Get skill status and Get interaction model.
+2. In the app's **Configuration** tab enter that profile's client ID and secret
+   and the resulting **refresh** token in the three `smapi_` fields. Save and
+   restart the app. Protect app configuration and backups like credentials.
+   Do not use the Home Assistant account-linking values from step 5.
+3. Open the web UI. Checks run on startup and every six hours, every minute
+   during builds, and after 15 minutes if unverified. **Check Amazon now** requests
+   a background check (minimum 30 seconds apart). Allow outbound HTTPS to
+   `api.amazon.com` and `api.amazonalexa.com`.
+
+The app reads the development model and checks its revision against the
+successful build for that locale, then compares the contents including your
+invocation name. A different model can also mean custom edits. Missing evidence
+or a connection error leaves the status unverified and keeps outstanding warnings.
+To return to manual checks, clear all three SMAPI fields and restart the app.
+Revoke developer access at Amazon if no longer needed.
 
 ## HTTPS route
 
@@ -121,10 +160,9 @@ in memory. It needs outbound HTTPS to Amazon S3 and Home Assistant.
 Use the [account linking instructions](https://github.com/DaFern/ha-alexa-actionable-notifications/blob/main/alexa/README.md#3-link-the-account)
 with the guide's regional URLs. In step 5, select the region of the Amazon
 account separately from the Echo language. Copy the complete Client ID,
-including the final slash. The locale and region guide your console choices;
-neither is an app configuration key. The linked account needs administrator rights
-for these actions. Only link to a backend you control. No long-lived access
-token or client secret belongs in the app configuration.
+including the final slash. The region is a console-only choice. The linked
+account needs administrator rights for these actions. Only link to a backend
+you control. Keep account-linking secrets out of app configuration.
 
 Amazon requires a Client Secret but Home Assistant doesn't validate it. Generate
 one in step 5 and copy it to Amazon before leaving the step. It is generated

@@ -1,0 +1,7 @@
+[
+  {
+    "version": 1,
+    "sha256": "2be43d56e6da948e53d6c4ba2157e07402673ec4c4155edf5eee95a4d404ed50",
+    "notice": "Baseline with AMAZON.FallbackIntent. Rebuild only if your model predates this addition."
+  }
+]

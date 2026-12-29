@@ -4,6 +4,8 @@ from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPConnection
 from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import json
 import sys
 from threading import Thread
@@ -334,6 +336,31 @@ class Wizard(unittest.TestCase):
             self.assertEqual(self.apply(invalid)[0], 400)
         self.request.assert_not_called()
         self.timer.assert_not_called()
+
+    def test_model_confirmation_requires_current_ingress_session(self):
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        monitor = server.Monitor(dict(VALUES, model_locale="en-GB"), server.core, directory)
+        monitor.check()
+        port = self.listen(server.ingress_app(VALUES, "app", lambda: True, monitor=monitor))
+        boot = json.loads(self.send(port, "GET", "/settings.json")[1])["boot"]
+        args = dict(path="/model-action", body=b'{"action":"acknowledge"}')
+        public = self.listen(server.public_app(VALUES))
+        self.assertEqual(self.send(public, **args)[0], 404)
+        self.assertEqual(self.send(port, **args, **{"X-Setup-Boot": self.boot})[0], 403)
+        self.assertIsNone(monitor.confirmed)
+        status, body = self.send(port, **args, **{"X-Setup-Boot": boot})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["confirmed"], "manual")
+        self.request.assert_not_called()
+
+    def test_settings_preserve_private_model_options(self):
+        self.controller.initial = dict(self.initial, smapi_refresh_token="private")
+        public = dict(VALUES, model_locale="en-GB")
+        self.request.side_effect = [self.controller.initial, {}, {**self.controller.initial, **public}]
+        self.assertEqual(self.apply(dict(public, smapi_refresh_token="replace"))[0], 400)
+        self.assertEqual(self.apply(dict(public, model_locale="unknown"))[0], 400)
+        self.assertEqual(json.loads(self.apply(public)[1]), {"state": "restarting"})
+        self.assertNotIn(b"private", self.send(self.port, "GET", "/settings.json")[1])
 
     def test_save_readback_then_single_restart(self):
         self.request.side_effect = [self.initial, {}, VALUES, {}]

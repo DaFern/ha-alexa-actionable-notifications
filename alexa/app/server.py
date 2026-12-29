@@ -12,6 +12,7 @@ import threading
 from waitress import create_server
 
 from correlated import LOCALES
+from model_monitor import Monitor, storage
 from notification_skill import build_handler
 from self_config import SelfConfig
 from skill_diagnostics import verification_failed
@@ -208,7 +209,7 @@ def public_app(values, observe=None):
     return receive
 
 
-def ingress_app(values, hostname, public_alive, controller=None, evidence=None):
+def ingress_app(values, hostname, public_alive, controller=None, evidence=None, monitor=None):
     # A fresh per-process value both binds forms to this boot and lets the
     # browser distinguish a restart from the old process still responding.
     boot = secrets.token_hex(24)
@@ -225,14 +226,30 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None):
             if not 0 < size <= 4096 or env["CONTENT_TYPE"] != "application/json":
                 raise ValueError
             raw = json.loads(env["wsgi.input"].read(size))
+            if env["PATH_INFO"] == "/model-action":
+                if not monitor or raw not in ({"action": "check"}, {"action": "acknowledge"}):
+                    raise ValueError
+                if raw["action"] == "acknowledge":
+                    if not monitor.acknowledge():
+                        return response(start, "409 Conflict")
+                else:
+                    monitor.wake.set()
+                return response(start, "200 OK", json.dumps(monitor.snapshot()).encode(),
+                                "application/json")
             if env["PATH_INFO"] == "/trial":
                 if (not isinstance(raw, dict) or raw.keys() != {"echo", "whisper"}
                         or not isinstance(raw["echo"], str) or not isinstance(raw["whisper"], bool)):
                     raise ValueError
-            elif (not isinstance(raw, dict) or raw.keys() != values.keys()
-                    or not all(isinstance(v, str) for v in raw.values())
-                    or raw != settings(raw) or not configured(raw)):
-                raise ValueError
+            else:
+                if not isinstance(raw, dict) or not all(isinstance(v, str) for v in raw.values()):
+                    raise ValueError
+                locale = raw.pop("model_locale", None)
+                if raw != settings(raw) or not configured(raw):
+                    raise ValueError
+                if locale is not None:
+                    if locale not in LOCALES:
+                        raise ValueError
+                    raw["model_locale"] = locale
         except (ValueError, KeyError, RecursionError):
             return response(start, "400 Bad Request")
         if env["PATH_INFO"] == "/trial":
@@ -259,7 +276,7 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None):
         if env.get("REMOTE_ADDR") != SUPERVISOR:
             return response(start, "403 Forbidden")
         path = env["PATH_INFO"]
-        if path in ("/apply", "/trial") and env["REQUEST_METHOD"] == "POST":
+        if path in ("/apply", "/trial", "/model-action") and env["REQUEST_METHOD"] == "POST":
             return submit(env, start)
         if env["REQUEST_METHOD"] != "GET":
             return response(start, "405 Method Not Allowed")
@@ -272,6 +289,7 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None):
         if path == "/settings.json":
             body = json.dumps({
                 "options": values, "configured": configured(values),
+                "model_status": monitor.snapshot() if monitor else None,
                 "hostname": hostname, "path": PUBLIC_PATH, "locales": LOCALES,
                 "boot": boot, "running": public_alive(),
                 "apply_state": controller.state if controller else "unavailable",
@@ -288,10 +306,25 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None):
 def main():
     initial = json.loads(Path("/data/options.json").read_text())
     values = settings(initial)
+    monitor = None
+    directory = None
+    if configured(values):
+        try:
+            directory = storage()
+            if os.getuid() == 0:
+                os.chown(directory, 65534, 65534, follow_symlinks=False)
+        except (OSError, ValueError, KeyError):
+            directory = None
+            print("Model monitoring unavailable. Check model files and app storage.")
     if os.getuid() == 0:
         os.setgroups([])
         os.setgid(65534)
         os.setuid(65534)
+    if directory is not None:
+        try:
+            monitor = Monitor(initial, core, directory)
+        except (OSError, ValueError, KeyError):
+            print("Could not load model monitoring data.")
     # No access logs, raw request bodies, signed headers or session data.
     logging.disable(logging.WARNING)
     limits = dict(host="0.0.0.0", max_request_body_size=262145,
@@ -300,9 +333,11 @@ def main():
     evidence = set()  # Only milestone names, scoped to this process.
     public = create_server(public_app(values, evidence.add), port=8590, threads=4, **limits)
     worker = threading.Thread(target=public.run, daemon=True)
-    guide = ingress_app(values, socket.gethostname(), worker.is_alive, SelfConfig(initial), evidence)
+    guide = ingress_app(values, socket.gethostname(), worker.is_alive, SelfConfig(initial), evidence, monitor)
     admin = create_server(guide, port=8099, threads=2, **limits)
     worker.start()
+    if monitor:
+        threading.Thread(target=monitor.run, daemon=True).start()
     print("Notification endpoint configured." if configured(values)
           else "Open the Home Assistant app web UI to finish setup.")
     admin.run()

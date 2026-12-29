@@ -13,6 +13,24 @@
     <div><strong>Alexa Actionable Notifications</strong>
       <div id="status" role="status">Loading app settings…</div></div>
   </header>
+  <aside id="buildPanel" hidden>
+    <strong id="buildState" role="status"></strong>
+    <div id="buildDetail"></div>
+    <small id="buildTime"></small>
+    <details id="buildHelp">
+      <summary>Model download and rebuild instructions</summary>
+      <p id="buildNotice"></p>
+      <button id="activeDownload">Download active model ↓</button>
+      <ol>
+        <li>Open your existing skill in the <a href="https://developer.amazon.com/alexa/console/ask" target="_blank" rel="noopener noreferrer">Alexa Developer Console</a>. Choose the locale shown above.</li>
+        <li>Review customisations, then upload the JSON under Build → Interaction Model → JSON Editor.</li>
+        <li>Save and build. Wait for Full Build Successful, then check or confirm below.</li>
+      </ol>
+      <button id="buildAck" hidden>I’ve confirmed a successful build</button>
+    </details>
+    <button id="buildCheck" hidden>Check Amazon now</button>
+    <div id="buildFeedback" role="status"></div>
+  </aside>
   <nav aria-label="Setup steps">
     <button>1 · Prepare</button><button>2 · Skill</button><button>3 · Model</button><button>4 · Endpoint</button>
     <button>5 · Link</button><button>6 · Apply</button><button>7 · Test</button>
@@ -168,7 +186,7 @@
       <details>
         <summary>Advanced · Manual YAML configuration</summary>
         <div id="config"></div>
-        <p>In <b>Settings → Apps → Alexa Actionable Notifications → Configuration → ⋮ → Edit in YAML</b>, paste these settings, save and restart the app. Reopen the guide to check the active configuration.</p>
+        <p>In <b>Settings → Apps → Alexa Actionable Notifications → Configuration → ⋮ → Edit in YAML</b>, merge these settings, keeping existing SMAPI fields, save and restart the app. Reopen the guide to check the active configuration.</p>
       </details>
     </section>
     <section hidden>

@@ -57,6 +57,8 @@ class SelfConfig:
             if _request("GET", "options/config") != self.initial:
                 self.state = "conflict"
                 return self.state
+            # The guide only submits public settings. Retain private SMAPI options.
+            options = {**self.initial, **options}
             if options == self.initial:
                 return "unchanged"
             self.state = "unconfirmed"

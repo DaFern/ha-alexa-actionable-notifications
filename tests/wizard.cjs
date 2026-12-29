@@ -113,6 +113,27 @@ test("an interrupted check is recoverable and does not recommend reinstalling", 
   assert.equal(await page.$eval("#next", next => next.disabled), true);
 });
 
+test("mobile rebuild banner downloads the active model independently of draft edits", async t => {
+  const options = {...settings.options, skill_id: "amzn1.ask.skill.test", ha_url: "https://example.org"};
+  const model_status = {version: 2, locale: "en-GB", pending: true, automatic: false,
+    status: "unverified", warning: "", detail: "Check build", notice: "Rebuild required: new intent"};
+  const page = await open(t, {"/settings.json": {...settings, configured: true, options, model_status},
+    "/echoes.json": {status: "ready", echoes: []}});
+  assert.match(await page.$eval("#buildState", el => el.textContent), /Check rebuild · Model v2 · en-GB/);
+  await page.click("#buildHelp summary");
+  await page.waitForSelector("#buildAck", {visible: true});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  const name = await page.evaluate(async () => {
+    let blob;
+    URL.createObjectURL = value => { blob = value; return "blob:mock"; };
+    HTMLAnchorElement.prototype.click = () => {};
+    model.interactionModel.languageModel.invocationName = "draft name";
+    document.getElementById("activeDownload").click();
+    return JSON.parse(await blob.text()).interactionModel.languageModel.invocationName;
+  });
+  assert.equal(name, options.invocation_name);
+});
+
 test("configured installations open Test directly; other backends skip companion discovery", async t => {
   for (const backend of [settings.options.backend, "adventures"]) {
     const options = {...settings.options, backend, skill_id: "amzn1.ask.skill.test", ha_url: "https://example.org"};

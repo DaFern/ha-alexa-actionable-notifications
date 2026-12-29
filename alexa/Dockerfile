@@ -9,5 +9,6 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: -r requirements-app
 COPY lambda/ lambda/
 COPY interactionModels/custom/en-GB.json interactionModels/custom/en-GB.json
 COPY app/ app/
+RUN python app/model_release.py
 EXPOSE 8099 8590
 CMD ["python", "app/server.py"]

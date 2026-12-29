@@ -9,7 +9,7 @@ app** and **English Alexa interaction model**. Host the skill on Home
 Assistant OS, or use the same skill code on AWS Lambda. Each household creates
 its own development skill in the Alexa Developer Console.
 
-**App 0.1.9 and integration 0.1.7 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
+**App 0.1.10 and integration 0.1.7 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
 tests. Verify the model build and an Echo conversation for your locale.
 Version 0.1.0 accepts UK English only. The five-locale guide and handler
 must be used together for other English locales.
@@ -379,6 +379,15 @@ python -m venv .venv
 .venv/bin/python -m pip install -r alexa/requirements-app.txt
 .venv/bin/python -m unittest discover -s tests -v
 ```
+
+For [model monitoring and rebuild alerts](alexa/DOCS.md#interaction-model-updates),
+the model release history is independent of the app version. Run
+`python3 alexa/app/model_release.py` after changing the English model.
+Append the reported digest to `alexa/app/model_releases.json` with the next
+integer version and a `Rebuild required: …` explanation shown to users.
+CI checks history against the base revision and the app image build checks
+the bundled model against the latest entry. Require the `interaction-model`
+check before merging a release.
 
 The tests use in-memory offers and the ASK SDK, without AWS or a live home.
 For the setup wizard, run `node --test tests/wizard.cjs` with Node 22+,

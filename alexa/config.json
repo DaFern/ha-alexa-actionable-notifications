@@ -1,7 +1,7 @@
 {
   "name": "Alexa Actionable Notifications",
   "slug": "alexa_notifications",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Host the Alexa skill locally and set it up through Home Assistant.",
   "url": "https://github.com/DaFern/ha-alexa-actionable-notifications/tree/main/alexa",
   "arch": ["amd64", "aarch64"],
@@ -27,6 +27,10 @@
     "skill_id": "str?",
     "ha_url": "str?",
     "invocation_name": "str",
-    "backend": "list(alexa_actionable_notifications|music_assistant_chapters|adventures)"
+    "backend": "list(alexa_actionable_notifications|music_assistant_chapters|adventures)",
+    "model_locale": "list(en-GB|en-US|en-CA|en-AU|en-IN)?",
+    "smapi_client_id": "str?",
+    "smapi_client_secret": "password?",
+    "smapi_refresh_token": "password?"
   }
 }
