@@ -1,4 +1,4 @@
-"""Read-only Amazon model checks, independent of the public skill listener."""
+"""Amazon development model maintenance, independent of the public listener."""
 from datetime import datetime, timezone
 from http.client import HTTPSConnection
 import json
@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 
 from model_release import MODEL, RELEASES, digest
 from amazon_login import AmazonLogin, FIELDS, RETURN_URL
+import skill_package
 
 
 def request(host, path, *, form=None, bearer=None):
@@ -41,7 +42,7 @@ def normalized(value):
     return value
 
 
-def verify(skill, locale, model, credentials, rotate=None):
+def verify(skill, locale, model, credentials, rotate=None, review=None):
     auth, _ = request("api.amazon.com", "/auth/o2/token",
                       form={"grant_type": "refresh_token", **credentials})
     token = auth["access_token"]
@@ -73,6 +74,8 @@ def verify(skill, locale, model, credentials, rotate=None):
     if not isinstance(remote["interactionModel"]["languageModel"]["intents"], list):
         raise ValueError("Invalid model")
     if normalized(remote["interactionModel"]) != normalized(model["interactionModel"]):
+        if review:
+            review(token, remote["interactionModel"])
         return "rebuild", "Amazon’s development model differs. Review any custom edits before replacing it."
     return "current", "Amazon confirmed a successful build of the matching model."
 
@@ -100,8 +103,16 @@ class Monitor:
         self.status, self.detail = "unverified", "Waiting for first check."
         self.checked = None
         self.warning = ""
+        self.baseline = self.attempt = self.offer = self.approved = None
+        self.outcome = ""
+        self.target = digest([self.skill, self.locale, options.get("invocation_name")])
         try:
             saved = json.loads(self.path.read_text())
+            if saved.get("target") == self.target:
+                self.baseline = saved.get("baseline")
+                self.attempt = saved.get("attempt")
+                if self.attempt == self.key:
+                    self.outcome = saved.get("outcome", "")
             self.confirmed = saved.get("confirmed") if saved["key"] == self.key else None
             self.pending = (saved["pending"] or saved["identity"] != self.identity
                             or bool(saved["locale"] and saved["locale"] != self.locale))
@@ -113,6 +124,8 @@ class Monitor:
         try:
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(dict(key=self.key, identity=self.identity, locale=self.locale,
+                                            target=self.target, baseline=self.baseline,
+                                            attempt=self.attempt, outcome=self.outcome,
                                             confirmed=self.confirmed,
                                             pending=self.pending)))
             tmp.replace(self.path)
@@ -126,6 +139,7 @@ class Monitor:
                         locale=self.locale, status=self.status, detail=self.detail,
                         pending=self.pending, confirmed=self.confirmed, checked=self.checked,
                         automatic=all(self.credentials.values()), warning=self.warning,
+                        mode=self.login.mode, offer=self.offer, outcome=self.outcome,
                         access=self.access, return_url=RETURN_URL,
                         legacy=any(self.login.legacy.values()))
 
@@ -138,16 +152,18 @@ class Monitor:
             if data == {"action": "disconnect"}:
                 self.login.flow = None
                 values = dict.fromkeys(FIELDS, "")
+                mode = "read"
             elif not self.locale or all(self.credentials.values()):
                 raise ValueError
-            elif data.keys() == {"action", "client"} and data["action"] == "begin":
-                return self.login.begin(data["client"])
+            elif data.keys() in ({"action", "client"}, {"action", "client", "mode"}) and data["action"] == "begin":
+                return self.login.begin(data["client"], data.get("mode", "read"))
             elif data.keys() == {"action", "ticket", "url", "secret"} and data["action"] == "finish":
-                values = self.login.finish(data["ticket"], data["url"], data["secret"], request)
+                values, mode = self.login.finish(data["ticket"], data["url"], data["secret"], request)
             else:
                 raise ValueError
             with self.lock:
-                self.login.save(values)
+                self.login.save(values, mode)
+                self.approved = self.offer = None
                 self.credentials = values
                 self.generation += 1
                 self.checked = self.access = self.last_check = None
@@ -163,7 +179,7 @@ class Monitor:
             if generation != self.generation:
                 return
             values = dict(self.credentials, refresh_token=refresh)
-            self.login.save(values)
+            self.login.save(values, self.login.mode)
             self.credentials = values
 
     def acknowledge(self):
@@ -175,9 +191,25 @@ class Monitor:
             self.wake.set()
             return not self.warning
 
+    def approve(self, revision):
+        with self.lock:
+            if (not self.offer or revision != self.offer or self.login.mode == "read"
+                    or self.status != "rebuild" or not all(self.credentials.values())):
+                return False
+            self.approved, self.offer = self.offer, None
+            self.wake.set()
+            return True
+
     def check(self):
         with self.lock:
             credentials, generation = self.credentials, self.generation
+            approved, self.approved = self.approved, None
+            self.offer = None
+            mode = self.login.mode
+        review = []
+        offer = None
+        model = self.model["interactionModel"]
+        version = self.release["version"]
         access = None
         if not self.locale:
             result = "unverified", "Select your Echo language in step 2 and save in step 6."
@@ -185,38 +217,92 @@ class Monitor:
             result = "unverified", "Automatic checks are off. You can confirm a build manually."
         else:
             try:
-                result = verify(self.skill, self.locale, self.model, credentials,
-                                lambda refresh: self.rotate(generation, refresh))
+                args = (self.skill, self.locale, self.model, credentials,
+                        lambda refresh: self.rotate(generation, refresh))
+                if mode == "read":
+                    result = verify(*args)
+                else:
+                    result = verify(*args, review=lambda token, remote: review.append((token, remote)))
                 access = True
             except Exception:
                 access = False
                 result = "unverified", "Check Amazon developer access, locale and connectivity."
+        if review and result[0] == "rebuild":
+            token, remote = review[0]
+            fingerprint = digest(normalized(remote))
+            revision = digest([self.key, fingerprint, generation])
+            known = (isinstance(self.baseline, dict) and isinstance(self.baseline.get("version"), int)
+                     and self.baseline["version"] < version and self.baseline.get("digest") == fingerprint)
+            if remote["languageModel"].get("invocationName") != model["languageModel"]["invocationName"]:
+                result = "rebuild", "Invocation names differ. Match the app to Amazon before updating."
+            elif approved == revision or (mode == "auto" and known and self.attempt != self.key):
+                def reserve():
+                    with self.lock:
+                        if self.generation != generation:
+                            raise ValueError
+                        self.attempt, self.outcome = self.key, "checking"
+                        self.save()
+                        if self.warning:
+                            raise OSError
+
+                with self.lock:
+                    if generation != self.generation:
+                        return
+                    self.status, self.detail = "updating", "Backing up and updating the development model…"
+                    self.pending, self.confirmed = True, None
+                try:
+                    skill_package.update(token, self.skill, self.locale, self.model, self.path.parent,
+                                         lambda item: digest(normalized(item)) == fingerprint, reserve)
+                    result = "building", "Package imported. Waiting for a verified Amazon build."
+                except Exception:
+                    result = "rebuild", "Update not confirmed. Check Amazon Build History before retrying."
+                    with self.lock:
+                        if generation == self.generation:
+                            self.attempt, self.outcome = self.key, "attention"
+            else:
+                offer = revision
+                result = "rebuild", ("Review and approve this model update." if known else
+                                     "Possible custom edits or unknown version. Review Amazon before replacing this model.")
         with self.lock:
             if generation != self.generation:
                 return
             self.access = access
+            self.offer = offer
             self.status, self.detail = result
             self.checked = datetime.now(timezone.utc).isoformat()
             if self.status == "current":
+                self.baseline = dict(version=version, digest=digest(normalized(model)))
+                if self.attempt == self.key:
+                    self.outcome = "verified"
+                self.attempt = None
                 self.confirmed, self.pending = "amazon", False
             elif self.status in ("rebuild", "failed"):
+                if self.attempt == self.key:
+                    self.outcome = "attention"
+                else:
+                    self.outcome = ""
                 self.confirmed, self.pending = None, True
             self.save()
 
     def notify(self):
         state = self.snapshot()
         pending = state["pending"]
-        if self.sent == (pending, state["status"] if pending else None):
+        signature = (pending, state["detail"] if pending else None, state["outcome"])
+        if self.sent == signature:
             return
         data = {"notification_id": "alexa_notifications_model"}
         action = "dismiss"
-        if pending:
+        if state["outcome"] == "verified" and state["status"] == "current":
+            action = "create"
+            data.update(title="Alexa Actionable Notifications · Build verified",
+                        message=f"Amazon confirmed model v{state['version']} for {self.locale}.")
+        elif pending:
             action = "create"
             data.update(title="Alexa Actionable Notifications · Check Amazon build",
                         message=f"Model v{state['version']} {self.locale}: {state['detail']} "
                                 "Open the app’s web UI for the model download and rebuild steps.")
         self.core("services/persistent_notification/" + action, data)
-        self.sent = (pending, state["status"] if pending else None)
+        self.sent = signature
 
     def run(self):
         while True:

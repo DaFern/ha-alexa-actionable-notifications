@@ -229,6 +229,8 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None, 
             if env["PATH_INFO"] == "/amazon-login":
                 if not monitor:
                     raise ValueError
+                if raw != {"action": "disconnect"} and not env.get("HTTP_ORIGIN", "").startswith("https://"):
+                    return response(start, "403 Forbidden")
                 try:
                     result = monitor.connection(raw)
                 except Exception:
@@ -236,6 +238,14 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None, 
                     return response(start, "400 Bad Request")
                 return response(start, "200 OK", json.dumps(result).encode(), "application/json")
             if env["PATH_INFO"] == "/model-action":
+                if (monitor and isinstance(raw, dict) and raw.keys() == {"action", "revision"}
+                        and raw["action"] == "update"):
+                    if not env.get("HTTP_ORIGIN", "").startswith("https://"):
+                        return response(start, "403 Forbidden")
+                    if not monitor.approve(raw["revision"]):
+                        return response(start, "409 Conflict")
+                    return response(start, "200 OK", json.dumps(monitor.snapshot()).encode(),
+                                    "application/json")
                 if not monitor or raw not in ({"action": "check"}, {"action": "acknowledge"}):
                     raise ValueError
                 if raw["action"] == "acknowledge":

@@ -106,9 +106,8 @@ No publishing is required.
    create a separate security profile. In **Web Settings → Edit**, add the
    wizard's exact **Allowed Return URL** (not Allowed Origins). Save. Use
    this profile's Client ID and Client Secret, not the step 5 values.
-3. Enter the Client ID, choose **Prepare Amazon sign-in**, then **Sign in with
-   Amazon**. Sign in as the developer who owns the skill. The app requests
-   `alexa::ask:skills:read` and `alexa::ask:models:read` only.
+3. Choose a mode (below), enter the Client ID, choose **Prepare Amazon sign-in**,
+   then **Sign in with Amazon**. Sign in as the developer who owns the skill.
 4. On Amazon's ask-cli page, copy the **entire address bar URL**, not just the
    displayed code. Paste it and the profile's Client Secret into the same
    wizard tab within ten minutes. Choose **Finish connection**. The URL is
@@ -131,6 +130,37 @@ checks. Revoke access separately at Amazon if no longer needed. Existing
 0.1.10 credentials work until disconnected. A wizard connection or disconnect
 takes precedence over legacy settings, even after restart; remove old `smapi_`
 values separately from Configuration.
+
+### Development model updates (preview)
+
+- **Read only** (default, including earlier connections) requests
+  `alexa::ask:skills:read` and `alexa::ask:models:read`. It checks and alerts only.
+- **Ask before updating** offers **Update Amazon model** when a successfully
+  built model differs. Review the development model in Amazon first. Confirming
+  replaces that locale's model, including any custom edits.
+- **Automatic** updates only when the bundled model version increases and
+  Amazon still matches the last verified version for this skill, locale and
+  invocation. Connect while the current model matches to establish that baseline.
+  Unknown or customised versions require approval. An invocation mismatch
+  blocks replacement. Failed builds need attention in Amazon Build History.
+
+Both write modes request `alexa::ask:skills:readwrite` and
+`alexa::ask:models:readwrite`. These permissions extend beyond one skill and
+include certification operations. The app only updates the configured
+development skill. It never submits or publishes. Disconnect and reconnect
+to change modes. Use HTTPS for sign-in and approval; viewing status and
+requesting checks still work from the local Companion app. In Automatic
+mode any check can start an eligible update.
+
+The app exports the development package, checks the model again, saves the
+original ZIP privately in `/data/model-monitor/before-<locale>-*.zip`, then
+uploads via Amazon S3 and imports the package with the export's `If-Match`
+revision. Allow outbound HTTPS to Amazon S3. Other files are copied unchanged.
+Backups may contain sensitive skill settings; keep app backups private.
+Only a matching model and successful build revision confirm completion.
+If an import times out, inspect Build History and use **Check now** before
+approving another attempt. Disconnect cannot undo an import already sent.
+Use the manual download instructions if Amazon refuses package access.
 
 ## HTTPS route
 

@@ -34,10 +34,20 @@
       <div class="links">
         <button id="amazonConnect" class="primary">Connect to Amazon</button>
         <button id="buildCheck" hidden>Check now</button>
+        <button id="amazonUpdate" hidden>Update Amazon model</button>
         <button id="amazonDisconnect" hidden>Disconnect</button>
       </div>
       <div id="amazonGuide" hidden>
-        <p>Use the Amazon developer account that owns this skill. This requests read-only access to skills and interaction models.</p>
+        <p>Use the Amazon developer account that owns this skill.</p>
+        <label>Model updates
+          <select id="amazonMode">
+            <option value="read">Read only</option>
+            <option value="ask">Ask before updating</option>
+            <option value="auto">Automatic</option>
+          </select>
+        </label>
+        <p id="amazonScope">Only check the development model and notify me.</p>
+        <p id="amazonWrite" hidden>Amazon grants broad skill and model write access, including certification permissions. This app only imports the existing development package with the selected model replaced. It backs up first and never publishes. Disconnect and reconnect to change mode.</p>
         <ol>
           <li>Create a separate security profile in the <a href="https://developer.amazon.com/loginwithamazon/console/site/lwa/overview.html" target="_blank" rel="noopener noreferrer">Login with Amazon console ↗</a>.</li>
           <li>Choose the gear → Web Settings → Edit. Add this exact <b>Allowed Return URL</b> and save:

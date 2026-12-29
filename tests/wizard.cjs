@@ -173,6 +173,43 @@ test("guided mobile Amazon connection, check and disconnect", async t => {
     ["check", "initial", undefined], ["disconnect", "initial", undefined]]);
 });
 
+test("write modes are opt-in and model replacement requires confirmation", async t => {
+  const state = {locale: "en-GB", version: 1, status: "rebuild", automatic: false};
+  const calls = [];
+  const page = await open(t, {
+    "/settings.json": {...settings, configured: true, model_status: state},
+    "/echoes.json": {status: "ready", echoes: []},
+    "/amazon-login": data => {
+      if (data.action === "begin") {
+        assert.equal(data.mode, "ask");
+        return {ticket: "fixture", url: "https://www.amazon.com/ap/oa"};
+      }
+      return Object.assign(state, {automatic: true, mode: "ask", offer: "reviewed"});
+    },
+    "/model-action": data => { calls.push(data); return {...state, offer: null}; },
+  });
+  await page.waitForSelector("#amazonConnect", {visible: true});
+  await page.click("#amazonConnect");
+  assert.equal(await page.$eval("#amazonMode", e => e.value), "read");
+  await page.select("#amazonMode", "auto");
+  await page.waitForSelector("#amazonWrite", {visible: true});
+  await page.select("#amazonMode", "ask");
+  await page.type("#amazonClient", "fixture");
+  await page.click("#amazonBegin");
+  await page.waitForSelector("#amazonSave", {visible: true});
+  await page.type("#amazonResult", "fixture");
+  await page.type("#amazonSecret", "fixture");
+  await page.click("#amazonSave");
+  await page.waitForSelector("#amazonUpdate", {visible: true});
+  page.once("dialog", dialog => dialog.dismiss());
+  await page.click("#amazonUpdate");
+  assert.equal(calls.length, 0);
+  page.once("dialog", dialog => dialog.accept());
+  await page.click("#amazonUpdate");
+  await page.waitForSelector("#amazonUpdate", {hidden: true});
+  assert.deepEqual(calls, [{action: "update", revision: "reviewed"}]);
+});
+
 test("configured installations open Test directly; other backends skip companion discovery", async t => {
   for (const backend of [settings.options.backend, "adventures"]) {
     const options = {...settings.options, backend, skill_id: "amzn1.ask.skill.test", ha_url: "https://example.org"};

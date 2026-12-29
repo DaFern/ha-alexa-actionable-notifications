@@ -195,6 +195,9 @@ function downloadModel(source, filename) {
 let amazonTicket, amazonBusy = false;
 
 function closeAmazon() {
+  el("amazonMode").disabled = false;
+  el("amazonMode").value = "read";
+  el("amazonMode").onchange();
   amazonTicket = undefined;
   el("amazonSignIn").removeAttribute("href");
   for (const id of ["amazonClient", "amazonSecret", "amazonResult"]) el(id).value = "";
@@ -207,6 +210,7 @@ async function amazonAction(action) {
   const message = el("amazonMessage");
   const data = {action};
   if (action === "begin") {
+    data.mode = el("amazonMode").value;
     data.client = el("amazonClient").value.trim();
     if (!data.client) { message.textContent = "Enter the profile’s Client ID."; return; }
   } else if (action === "finish") {
@@ -217,6 +221,7 @@ async function amazonAction(action) {
     el("amazonResult").value = el("amazonSecret").value = "";
   } else if (!confirm("Stop automatic checks and remove the wizard connection? Amazon permissions can be revoked separately.")) return;
   amazonBusy = true;
+  el("amazonMode").disabled = true;
   message.textContent = "Working…";
   for (const id of ["amazonBegin", "amazonCancel", "amazonSave", "amazonDisconnect"]) el(id).disabled = true;
   try {
@@ -238,6 +243,7 @@ async function amazonAction(action) {
         "Disconnected locally." + (result.legacy ? " Also clear old SMAPI fields in Configuration." : "");
     }
   } catch {
+    if (action === "begin") el("amazonMode").disabled = false;
     if (action === "finish") closeAmazon();
     message.textContent = action === "begin" ? "Check the Client ID and try again." :
       "Could not confirm. Reopen the guide to check the connection before retrying. Use a fresh sign-in and the full returned URL.";
@@ -258,7 +264,7 @@ function buildReport(settings) {
     el("buildHelp").hidden = true;
     return;
   }
-  const names = {current: "Up to date", failed: "Build failed", building: "Building",
+  const names = {current: "Up to date", failed: "Build failed", building: "Building", updating: "Updating",
     rebuild: "Rebuild required", unverified: "Unverified"};
   const label = state.pending && state.status === "unverified" ? "Model update · Check rebuild" :
     state.confirmed === "manual" && !state.automatic ? "Manually confirmed" : names[state.status];
@@ -276,6 +282,11 @@ function buildReport(settings) {
     !state.locale ? "Not connected · Save your Echo language first." :
     !secure ? "Not connected · Open Home Assistant over HTTPS to connect." : "Not connected · Optional";
   el("amazonConnect").hidden = !!state.automatic;
+  const modes = {read: "Read only", ask: "Ask before updating", auto: "Automatic"};
+  if (state.automatic) el("amazonStatus").textContent += ` · ${modes[state.mode] || modes.read} · Disconnect to change mode.`;
+  el("amazonUpdate").hidden = !state.offer;
+  el("amazonUpdate").disabled = !secure;
+  if (state.offer && !secure) el("amazonStatus").textContent += " Open over HTTPS to approve.";
   el("amazonConnect").disabled = !state.locale || !secure;
   el("amazonDisconnect").hidden = !state.automatic;
   el("amazonReturn").value = state.return_url || "";
@@ -290,13 +301,21 @@ function buildReport(settings) {
 
 async function modelAction(action) {
   const feedback = el("buildFeedback");
+  const data = {action};
+  if (action === "update") {
+    const state = app.model_status;
+    if (!state.offer || !window.isSecureContext ||
+        !confirm(`Replace the ${state.locale} development model for ${app.options.invocation_name} with v${state.version}? Any custom model edits will be lost. Review them in Amazon first. The app will back up and re-import the package.`)) return;
+    data.revision = state.offer;
+  }
   try {
     const state = await load("./model-action", {
       method: "POST", headers: {"Content-Type": "application/json", "X-Setup-Boot": app.boot},
-      body: JSON.stringify({action}),
+      body: JSON.stringify(data),
     });
     buildReport({...app, model_status: state});
-    feedback.textContent = action === "check" ? "Check requested. Results refresh automatically." :
+    feedback.textContent = action === "update" ? "Update requested. Waiting for Amazon verification." :
+      action === "check" ? "Check requested. Results refresh automatically." :
       "Confirmation saved for this model only.";
   } catch {
     feedback.textContent = "Could not confirm the request. Reopen the guide and check the status.";
@@ -526,6 +545,16 @@ async function start() {
   for (const [code, label] of Object.entries(app.locales))
     el("locale").add(new Option(`${label} · ${code}`, code));
   if (app.model_status?.locale) el("locale").value = app.model_status.locale;
+  el("amazonMode").onchange = () => {
+    const mode = el("amazonMode").value;
+    el("amazonWrite").hidden = mode === "read";
+    el("amazonScope").textContent = {
+      read: "Only check the development model and notify me.",
+      ask: "Wait for my approval before every update.",
+      auto: "Automatically install new model releases after verifying a previous version. Ask about unknown or customised models.",
+    }[mode];
+  };
+  el("amazonUpdate").onclick = () => modelAction("update");
   el("amazonConnect").onclick = () => {
     el("amazonGuide").hidden = false;
     el("amazonMessage").textContent = "";

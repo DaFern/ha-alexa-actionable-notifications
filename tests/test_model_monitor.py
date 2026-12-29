@@ -1,5 +1,7 @@
 """Offline Amazon, release gate and Home Assistant notification tests."""
 from copy import deepcopy
+from io import BytesIO
+from zipfile import ZipFile
 import json
 from pathlib import Path
 import sys
@@ -182,3 +184,112 @@ class ModelTests(unittest.TestCase):
                 original_request("api.amazon.com", "/auth/o2/token", form={})
             reply.read.assert_not_called()
             https.return_value.close.assert_called_once()
+
+    def connect(self, mode):
+        monitor = self.monitor()
+        start = monitor.connection(dict(action="begin", client="amzn1.application-oa2-client.test", mode=mode))
+        query = parse_qs(urlsplit(start["url"]).query)
+        self.assertEqual(query["scope"], ["alexa::ask:skills:readwrite alexa::ask:models:readwrite"])
+        self.request.return_value = (dict(access_token="fixture", refresh_token="fixture"), None)
+        monitor.connection(dict(action="finish", ticket=start["ticket"], secret="fixture",
+                                url=mm.RETURN_URL + "?code=test&state=" + query["state"][0]))
+        self.assertEqual(self.monitor().snapshot()["mode"], mode)
+        self.assertEqual(self.monitor(model_locale="en-US").snapshot()["mode"], "read")
+        return self.monitor()
+
+    def test_approval_bound_to_remote_model_and_disconnect(self):
+        monitor = self.connect("ask")
+        remote = deepcopy(monitor.model)
+        intents = remote["interactionModel"]["languageModel"]["intents"]
+        with patch.object(mm.skill_package, "update") as update:
+            for _ in range(2):
+                intents.pop()
+                self.amazon(remote)
+                monitor.check()
+                update.assert_not_called()
+                self.assertFalse(monitor.approve("stale"))
+                self.assertTrue(monitor.approve(monitor.offer))
+                self.assertFalse(monitor.approve(monitor.offer))
+            self.amazon(remote)
+            monitor.check()
+            update.assert_called_once()
+            self.assertEqual(monitor.status, "building")
+            monitor.connection(dict(action="disconnect"))
+            self.assertFalse(monitor.approve("stale"))
+
+    def test_auto_requires_verified_older_release_and_blocks_replay(self):
+        monitor = self.connect("auto")
+        old = deepcopy(monitor.model)
+        self.amazon(old)
+        monitor.check()
+        with patch.object(mm, "RELEASES") as history:
+            history.read_text.return_value = '[{"version":2,"notice":"test"}]'
+            monitor = self.monitor()
+            monitor.model["interactionModel"]["languageModel"]["intents"].pop()
+            custom = deepcopy(old)
+            custom["interactionModel"]["languageModel"]["intents"].append({"name": "Custom"})
+            with patch.object(mm.skill_package, "update", side_effect=TimeoutError) as update:
+                self.amazon(custom)
+                monitor.check()
+                self.assertTrue(monitor.offer)
+                update.assert_not_called()
+                self.amazon(old)
+                monitor.check()
+                update.assert_called_once()
+                resumed = self.monitor()
+                resumed.model = monitor.model
+                self.amazon(old)
+                resumed.check()
+                update.assert_called_once()
+                self.assertTrue(resumed.offer)
+
+    def test_development_package_backup_and_import(self):
+        monitor = self.connect("ask")
+        old = deepcopy(monitor.model)
+        old["interactionModel"]["languageModel"]["intents"].pop()
+        self.amazon(old)
+        monitor.check()
+        self.assertTrue(monitor.approve(monitor.offer))
+        archive = BytesIO()
+        with ZipFile(archive, "w") as package:
+            package.writestr("skill.json", b'{"manifest":{}}')
+            package.writestr("interactionModels/custom/en-US.json", b"untouched")
+            package.writestr("interactionModels/custom/en-GB.json", json.dumps(old))
+        url = "https://example.s3.amazonaws.com/test?signature=fixture"
+        responses = [
+            (b"", "/v1/skills/exports/123"),
+            (json.dumps(dict(status="SUCCEEDED", skill=dict(location=url, eTag="rev"))), None),
+            (archive.getvalue(), None), (json.dumps(dict(uploadUrl=url)), None), (b"", None),
+            (b"", "/v1/skills/imports/456"), (b'{"status":"SUCCEEDED"}', None)]
+        self.amazon(old)
+        with patch.object(mm.skill_package, "exchange", side_effect=responses) as exchange:
+            monitor.check()
+        calls = [call.args for call in exchange.call_args_list]
+        self.assertEqual(monitor.status, "building")
+        self.assertTrue(calls[0][2].endswith("/stages/development/exports"))
+        self.assertEqual(calls[5][2], "/v1/skills/amzn1.ask.skill.test/imports")
+        self.assertEqual(calls[5][4]["If-Match"], "rev")
+        self.assertEqual(calls[4][4], {})
+        with ZipFile(BytesIO(calls[4][5])) as candidate:
+            self.assertEqual(candidate.read("skill.json"), b'{"manifest":{}}')
+            self.assertEqual(candidate.read("interactionModels/custom/en-US.json"), b"untouched")
+            self.assertEqual(json.loads(candidate.read("interactionModels/custom/en-GB.json")), monitor.model)
+        self.assertEqual(next(self.directory.glob("*.zip")).read_bytes(), archive.getvalue())
+        self.amazon(monitor.model)
+        monitor.check()
+        monitor.notify()
+        self.assertIn("Build verified", self.core.call_args.args[1]["title"])
+
+    def test_unsafe_exports_and_storage_rejected(self):
+        with patch.object(mm.skill_package, "exchange") as exchange:
+            for url in ("http://s3.amazonaws.com/x", "https://s3.amazonaws.com.invalid/x"):
+                with self.assertRaises(ValueError):
+                    mm.skill_package.transfer(url)
+            exchange.assert_not_called()
+        for name in ("../skill.json", "skill.json"):
+            buf = BytesIO()
+            with ZipFile(buf, "w") as package:
+                package.writestr(name, b"{}")
+                package.writestr("interactionModels/custom/en-GB.json", b'{"interactionModel":{}}')
+            with self.assertRaises(ValueError):
+                mm.skill_package.edit(buf.getvalue(), "en-GB", {}, lambda item: False)

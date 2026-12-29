@@ -351,6 +351,10 @@ class Wizard(unittest.TestCase):
         status, body = self.send(port, **args, **{"X-Setup-Boot": boot})
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["confirmed"], "manual")
+        update = dict(path="/model-action", body=b'{"action":"update","revision":"stale"}')
+        self.assertEqual(self.send(port, **update, **{"X-Setup-Boot": boot})[0], 403)
+        self.assertEqual(self.send(port, **update, **{"X-Setup-Boot": boot, "Origin": ORIGIN})[0], 409)
+        self.assertEqual(self.send(public, **update)[0], 404)
         self.request.assert_not_called()
 
     def test_settings_preserve_private_model_options(self):
