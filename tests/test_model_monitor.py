@@ -185,6 +185,68 @@ class ModelTests(unittest.TestCase):
             reply.read.assert_not_called()
             https.return_value.close.assert_called_once()
 
+    def test_http_diagnostics_only_expose_known_codes(self):
+        monitor = self.monitor(**self.auto)
+        with patch.object(mm, "HTTPSConnection") as https:
+            reply = https.return_value.getresponse.return_value
+            reply.status = 400
+            self.request.side_effect = original_request
+            for code in ("invalid_grant", "private-code"):
+                reply.read.return_value = json.dumps({"error": code, "message": "private detail"})
+                monitor.check()
+                self.assertIn("Amazon sign-in refresh: HTTP 400", monitor.detail)
+                self.assertEqual("invalid_grant" in monitor.detail, code == "invalid_grant")
+                self.assertNotIn("private", json.dumps(monitor.snapshot()))
+                self.assertFalse(monitor.snapshot()["checking"])
+
+    def test_verification_identifies_failing_step(self):
+        monitor = self.monitor(**self.auto)
+        auth = (dict(access_token="fixture"), None)
+        info = {"lastUpdateRequest": {"status": "SUCCEEDED"}, "eTag": "revision"}
+        status = ({"interactionModel": {"en-GB": info}}, None)
+        for replies, detail in [
+            ([TimeoutError("private")], "Amazon sign-in refresh: Amazon timed out"),
+            ([auth, mm.rejection(Mock(status=403))], "Skill access: HTTP 403"),
+            ([auth, ({"interactionModel": {"en-US": info, "private": {}}}, None)], "Reported languages: en-US"),
+            ([auth, ({"interactionModel": {"en-GB": {}}}, None)], "Build status: Unexpected"),
+            ([auth, status, mm.rejection(Mock(status=404))], "Model download: HTTP 404"),
+            ([auth, status, ({"private": True}, "revision")], "Model download: Unexpected"),
+        ]:
+            self.request.side_effect = replies
+            monitor.check()
+            self.assertEqual(monitor.status, "unverified")
+            self.assertIn(detail, monitor.detail)
+            self.assertNotIn("private", json.dumps(monitor.snapshot()))
+            self.assertIsNone(monitor.offer)
+
+    def test_check_progress_and_cooldown(self):
+        monitor = self.monitor(**self.auto)
+        monitor.request_check()
+        self.assertTrue(monitor.snapshot()["queued"])
+        observed = []
+
+        def checking(*args):
+            monitor.wake.clear()
+            monitor.request_check()
+            observed.append(monitor.snapshot())
+            return "current", "Verified"
+
+        with patch.object(mm, "verify", checking), patch.object(mm.time, "monotonic") as clock:
+            clock.return_value = 100
+            monitor.check()
+            self.assertTrue(observed[0]["checking"])
+            self.assertFalse(observed[0]["queued"])
+            self.assertFalse(monitor.wake.is_set())
+            self.assertFalse(monitor.snapshot()["checking"])
+            self.assertEqual(monitor.snapshot()["cooldown"], 30)
+            clock.return_value = 129.9
+            self.assertEqual(monitor.snapshot()["cooldown"], 1)
+            clock.return_value = 130
+            self.assertEqual(monitor.snapshot()["cooldown"], 0)
+            monitor.connection({"action": "disconnect"})
+            monitor.request_check()
+            self.assertFalse(monitor.snapshot()["queued"])
+
     def connect(self, mode):
         monitor = self.monitor()
         start = monitor.connection(dict(action="begin", client="amzn1.application-oa2-client.test", mode=mode))

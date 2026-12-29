@@ -252,7 +252,7 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None, 
                     if not monitor.acknowledge():
                         return response(start, "409 Conflict")
                 else:
-                    monitor.wake.set()
+                    monitor.request_check()
                 return response(start, "200 OK", json.dumps(monitor.snapshot()).encode(),
                                 "application/json")
             if env["PATH_INFO"] == "/trial":

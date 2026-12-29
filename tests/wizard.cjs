@@ -147,6 +147,7 @@ test("guided mobile Amazon connection, check and disconnect", async t => {
     calls.push([data.action, boot, data.ticket]);
     if (data.action === "begin") return {url: "https://www.amazon.com/ap/oa", ticket: "test"};
     state.automatic = data.action !== "disconnect";
+    state.queued = data.action === "check";
     state.access = state.automatic;
     return state;
   };
@@ -165,12 +166,42 @@ test("guided mobile Amazon connection, check and disconnect", async t => {
   assert.equal(await page.$eval("#amazonSecret", e => e.value), "");
   assert.equal(await page.$eval("#amazonResult", e => e.value), "");
   await page.click("#buildCheck");
-  await page.waitForFunction(() => document.querySelector("#buildFeedback").textContent.includes("requested"));
+  await page.waitForFunction(() => document.querySelector("#buildFeedback").textContent.includes("queued"));
   page.once("dialog", dialog => dialog.accept());
   await page.click("#amazonDisconnect");
   await page.waitForSelector("#amazonConnect", {visible: true});
   assert.deepEqual(calls, [["begin", "initial", undefined], ["finish", "initial", "test"],
     ["check", "initial", undefined], ["disconnect", "initial", undefined]]);
+});
+
+test("manual check shows progress, safe failure, countdown and successful retry", async t => {
+  const state = {locale: "en-GB", version: 1, status: "unverified", automatic: true,
+    checking: false, queued: false, cooldown: 0, detail: "", warning: ""};
+  let checks = 0;
+  const page = await open(t, {
+    "/settings.json": {...settings, configured: true, model_status: state},
+    "/echoes.json": {status: "ready", echoes: []},
+    "/model-action": () => {
+      checks++;
+      return {...state, checking: true};
+    },
+  });
+  await page.waitForSelector("#buildCheck:enabled", {visible: true});
+  await page.click("#buildCheck");
+  await page.waitForFunction(() => document.querySelector("#buildCheck:disabled")?.textContent === "Checking…");
+  Object.assign(state, {checked: new Date().toISOString(), access: false, cooldown: 2,
+    detail: "Skill access: HTTP 403."});
+  await page.waitForFunction(() => document.querySelector("#buildFeedback").textContent.includes("HTTP 403"));
+  assert.match(await page.$eval("#buildCheck:disabled", e => e.textContent), /Check again in/);
+  await page.click("#buildCheck");
+  assert.equal(checks, 1);
+  await page.waitForSelector("#buildCheck:enabled", {timeout: 5000});
+  await page.click("#buildCheck");
+  Object.assign(state, {status: "current", checked: new Date().toISOString(), access: true,
+    cooldown: 30, detail: "Build verified."});
+  await page.waitForFunction(() => document.querySelector("#buildFeedback").textContent.includes("Build verified"));
+  assert.equal(checks, 2);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });
 
 test("write modes are opt-in and model replacement requires confirmation", async t => {

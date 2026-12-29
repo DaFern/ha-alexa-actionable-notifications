@@ -206,7 +206,7 @@ function closeAmazon() {
 }
 
 async function amazonAction(action) {
-  if (amazonBusy) return;
+  if (amazonBusy || submittingModel) return;
   const message = el("amazonMessage");
   const data = {action};
   if (action === "begin") {
@@ -253,6 +253,20 @@ async function amazonAction(action) {
   }
 }
 
+let cooldownUntil = 0, submittingModel = false, refreshingModel = false;
+
+function checkProgress() {
+  const state = app?.model_status;
+  if (!state?.automatic) return;
+  const seconds = Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000));
+  const button = el("buildCheck");
+  button.disabled = !!(submittingModel || state.checking || state.queued || seconds);
+  button.textContent = submittingModel ? "Requesting…" :
+    state.checking ? (state.status === "updating" ? "Updating…" : "Checking…") :
+    state.queued ? (seconds ? `Queued · ${seconds}s` : "Starting…") :
+    seconds ? `Check again in ${seconds}s` : "Check now";
+}
+
 function buildReport(settings) {
   const state = settings.model_status;
   app.model_status = state;
@@ -276,9 +290,18 @@ function buildReport(settings) {
   el("buildHelp").hidden = !state.locale;
   el("buildNotice").textContent = `${settings.options.invocation_name} · ${state.notice}`;
   el("buildCheck").hidden = !state.automatic || !state.locale;
+  cooldownUntil = Date.now() + (state.cooldown || 0) * 1000;
+  checkProgress();
+  const busy = state.checking || state.queued;
+  if (state.automatic) {
+    el("buildFeedback").textContent = state.checking ?
+      (state.status === "updating" ? state.detail : "Checking Amazon…") :
+      state.queued ? "Request queued. Results will appear here." :
+      state.checked ? `${names[state.status]} · ${new Date(state.checked).toLocaleTimeString()}. ${state.detail}` : "";
+  } else el("buildFeedback").textContent = "";
   const secure = window.isSecureContext;
   el("amazonStatus").textContent = state.automatic ?
-    (state.access === false ? "Connection needs attention" : state.access ? "Connected" : "Credentials saved") :
+    (busy ? "Checking Amazon…" : state.access === false ? "Verification failed" : state.access ? "Connected" : "Credentials saved") :
     !state.locale ? "Not connected · Save your Echo language first." :
     !secure ? "Not connected · Open Home Assistant over HTTPS to connect." : "Not connected · Optional";
   el("amazonConnect").hidden = !!state.automatic;
@@ -300,6 +323,7 @@ function buildReport(settings) {
 }
 
 async function modelAction(action) {
+  if (submittingModel || amazonBusy) return;
   const feedback = el("buildFeedback");
   const data = {action};
   if (action === "update") {
@@ -308,17 +332,20 @@ async function modelAction(action) {
         !confirm(`Replace the ${state.locale} development model for ${app.options.invocation_name} with v${state.version}? Any custom model edits will be lost. Review them in Amazon first. The app will back up and re-import the package.`)) return;
     data.revision = state.offer;
   }
+  submittingModel = true;
+  checkProgress();
   try {
     const state = await load("./model-action", {
       method: "POST", headers: {"Content-Type": "application/json", "X-Setup-Boot": app.boot},
-      body: JSON.stringify(data),
+      body: JSON.stringify(data), signal: AbortSignal.timeout(15000),
     });
     buildReport({...app, model_status: state});
-    feedback.textContent = action === "update" ? "Update requested. Waiting for Amazon verification." :
-      action === "check" ? "Check requested. Results refresh automatically." :
-      "Confirmation saved for this model only.";
+    if (action === "acknowledge") feedback.textContent = "Confirmation saved for this model only.";
   } catch {
     feedback.textContent = "Could not confirm the request. Reopen the guide and check the status.";
+  } finally {
+    submittingModel = false;
+    checkProgress();
   }
 }
 
@@ -566,19 +593,25 @@ async function start() {
   el("amazonDisconnect").onclick = () => amazonAction("disconnect");
   el("buildCheck").onclick = () => modelAction("check");
   el("buildAck").onclick = () => modelAction("acknowledge");
+  let nextRefresh = 0;
   setInterval(async () => {
-    if (document.hidden || applying || amazonBusy || !app.model_status?.automatic) return;
+    if (document.hidden || applying || amazonBusy || submittingModel || !app.model_status?.automatic) return;
+    checkProgress();
     const previous = app.model_status;
+    if (refreshingModel || (!previous.checking && !previous.queued && Date.now() < nextRefresh)) return;
+    refreshingModel = true;
     try {
-      const updated = await load("./settings.json");
+      const updated = await load("./settings.json", {signal: AbortSignal.timeout(10000)});
       if (updated.boot !== app.boot) throw new Error();
-      if (previous !== app.model_status || amazonBusy) return;
+      if (previous !== app.model_status || amazonBusy || submittingModel) return;
       buildReport(updated);
-      el("buildFeedback").textContent = "";
     } catch {
       el("buildFeedback").textContent = "Status may be stale. Reopen the guide.";
+    } finally {
+      refreshingModel = false;
+      nextRefresh = Date.now() + 15000;
     }
-  }, 15000);
+  }, 1000);
   el("locale").onchange = showLocale;
   el("region").onchange = showClient;
   showLocale();

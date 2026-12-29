@@ -1,9 +1,13 @@
 """Amazon development model maintenance, independent of the public listener."""
 from datetime import datetime, timezone
+from contextlib import contextmanager
 from http.client import HTTPSConnection
 import json
+import math
 from pathlib import Path
 import re
+import socket
+import ssl
 import threading
 import time
 from urllib.parse import urlencode
@@ -13,6 +17,56 @@ from amazon_login import AmazonLogin, FIELDS, RETURN_URL
 import skill_package
 
 
+class CheckError(ValueError):
+    """Only fixed diagnostics and allowlisted codes are safe for ingress."""
+
+
+def rejection(reply):
+    status = reply.status
+    code = ""
+    if 400 <= status < 500:
+        try:
+            body = json.loads(reply.read(8192))
+            value = body.get("error") or body.get("code")
+            if value in ("invalid_grant", "invalid_client", "invalid_scope", "invalid_request",
+                         "unauthorized_client", "access_denied", "invalid_token",
+                         "INVALID_ACCESS_TOKEN", "ACCESS_DENIED", "SKILL_NOT_FOUND",
+                         "INVALID_REQUEST", "NOT_FOUND", "TOO_MANY_REQUESTS"):
+                code = " · " + value
+        except Exception:
+            pass  # Retain the HTTP status even when the body isn't JSON.
+    hint = {
+        400: "Amazon rejected the request.",
+        401: "Amazon rejected authentication or access to this resource.",
+        403: "Check developer account permissions for this skill.",
+        404: "Check the configured skill ID and development language.",
+        429: "Amazon rate limit reached. Wait before checking again.",
+    }.get(status, "Amazon service error. Try later." if status >= 500 else "Unexpected response.")
+    if code == " · invalid_grant":
+        hint = "Amazon rejected the saved grant. Reconnect to Amazon."
+    elif code == " · invalid_client":
+        hint = "Check the security profile credentials before reconnecting."
+    return CheckError(f"HTTP {status}{code}. {hint}")
+
+
+@contextmanager
+def stage(name):
+    try:
+        yield
+    except CheckError as error:
+        raise CheckError(f"{name}: {error}") from None
+    except TimeoutError:
+        raise CheckError(f"{name}: Amazon timed out. Try again.") from None
+    except socket.gaierror:
+        raise CheckError(f"{name}: DNS lookup failed. Check app networking.") from None
+    except ssl.SSLError:
+        raise CheckError(f"{name}: Secure connection failed. Check TLS and system time.") from None
+    except OSError:
+        raise CheckError(f"{name}: Could not reach Amazon over HTTPS.") from None
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise CheckError(f"{name}: Unexpected Amazon response format.") from None
+
+
 def request(host, path, *, form=None, bearer=None):
     connection = HTTPSConnection(host, timeout=8)
     try:
@@ -20,13 +74,14 @@ def request(host, path, *, form=None, bearer=None):
             connection.request("POST", path, urlencode(form),
                                {"Content-Type": "application/x-www-form-urlencoded"})
         else:
-            connection.request("GET", path, headers={"Authorization": "Bearer " + bearer})
+            connection.request("GET", path, headers={"Authorization": "Bearer " + bearer,
+                                                      "Content-Type": "application/json"})
         reply = connection.getresponse()
         if reply.status != 200:
-            raise ValueError("Request rejected")
+            raise rejection(reply)
         data = reply.read(1048577)
         if len(data) > 1048576:
-            raise ValueError("Response too large")
+            raise CheckError("Amazon response exceeded 1 MiB.")
         return json.loads(data), reply.getheader("ETag")
     finally:
         connection.close()
@@ -43,19 +98,36 @@ def normalized(value):
 
 
 def verify(skill, locale, model, credentials, rotate=None, review=None):
-    auth, _ = request("api.amazon.com", "/auth/o2/token",
-                      form={"grant_type": "refresh_token", **credentials})
-    token = auth["access_token"]
-    refresh = auth.get("refresh_token")
+    with stage("Amazon sign-in refresh"):
+        auth, _ = request("api.amazon.com", "/auth/o2/token",
+                          form={"grant_type": "refresh_token", **credentials})
+        token = auth["access_token"]
+        if not isinstance(token, str) or not token:
+            raise ValueError
+        refresh = auth.get("refresh_token")
     if rotate and isinstance(refresh, str) and refresh and refresh != credentials["refresh_token"]:
-        rotate(refresh)
+        try:
+            rotate(refresh)
+        except OSError:
+            raise CheckError("Could not save renewed Amazon credentials. Check app storage.") from None
     host = "api.amazonalexa.com"
     base = f"/v1/skills/{skill}"
-    status, _ = request(host, base + "/status?resource=interactionModel", bearer=token)
-    info = status["interactionModel"][locale]
-    update = info["lastUpdateRequest"]
-    steps = update.get("buildDetails", {}).get("steps", [])
-    full = next((s for s in steps if s.get("name") == "LANGUAGE_MODEL_FULL_BUILD"), {})
+    with stage("Skill access"):
+        status, _ = request(host, base + "/status?resource=interactionModel", bearer=token)
+        languages = status["interactionModel"]
+        if not isinstance(languages, dict):
+            raise ValueError
+    if locale not in languages:
+        available = sorted(k for k in languages if re.fullmatch("[a-z]{2}-[A-Z]{2}", k))
+        raise CheckError(f"Language: Amazon did not list {locale} for this skill. "
+                         f"Reported languages: {', '.join(available[:20]) or 'none'}.")
+    with stage("Build status"):
+        info = languages[locale]
+        update = info["lastUpdateRequest"]
+        if not isinstance(update["status"], str):
+            raise ValueError
+        steps = (update.get("buildDetails") or {}).get("steps") or []
+        full = next((s for s in steps if s.get("name") == "LANGUAGE_MODEL_FULL_BUILD"), {})
     if update["status"] == "IN_PROGRESS" or (
             update["status"] == "SUCCEEDED" and full.get("status") == "IN_PROGRESS"):
         return "building", "Amazon is building this locale."
@@ -66,13 +138,17 @@ def verify(skill, locale, model, credentials, rotate=None, review=None):
         return "failed", prefix + "Open Build History for error details."
     if update["status"] != "SUCCEEDED" or (full and full.get("status") != "SUCCEEDED"):
         return "unverified", "Amazon has not confirmed a successful build."
-    remote, tag = request(host, base + "/stages/development/interactionModel/locales/" + locale,
-                          bearer=token)
-    revision = (tag or "").strip('"')
-    if not revision or revision != (info.get("eTag") or "").strip('"'):
-        return "unverified", "Cannot match the build to the current Amazon revision. Check again."
-    if not isinstance(remote["interactionModel"]["languageModel"]["intents"], list):
-        raise ValueError("Invalid model")
+    with stage("Model download"):
+        remote, tag = request(host, base + "/stages/development/interactionModel/locales/" + locale,
+                              bearer=token)
+        if not isinstance(remote["interactionModel"]["languageModel"]["intents"], list):
+            raise ValueError
+        revision = (tag or "").strip('"')
+        built = (info.get("eTag") or "").strip('"')
+    if not revision or not built:
+        return "unverified", "Revision check: Amazon omitted the model or build ETag."
+    if revision != built:
+        return "unverified", "Revision check: the model and build differ. Check again after the build."
     if normalized(remote["interactionModel"]) != normalized(model["interactionModel"]):
         if review:
             review(token, remote["interactionModel"])
@@ -99,6 +175,7 @@ class Monitor:
         self.lock = threading.Lock()
         self.wake = threading.Event()
         self.last_check = None
+        self.checking = self.queued = False
         self.sent = None
         self.status, self.detail = "unverified", "Waiting for first check."
         self.checked = None
@@ -133,9 +210,19 @@ class Monitor:
         except OSError:
             self.warning = "Could not save model status. Check app storage."
 
+    def cooldown(self):
+        return 0 if self.last_check is None else max(0, 30 - (time.monotonic() - self.last_check))
+
+    def request_check(self):
+        with self.lock:
+            if not self.checking and not self.queued and self.locale and all(self.credentials.values()):
+                self.queued = True
+                self.wake.set()
+
     def snapshot(self):
         with self.lock:
             return dict(version=self.release["version"], notice=self.release["notice"],
+                        checking=self.checking, queued=self.queued, cooldown=math.ceil(self.cooldown()),
                         locale=self.locale, status=self.status, detail=self.detail,
                         pending=self.pending, confirmed=self.confirmed, checked=self.checked,
                         automatic=all(self.credentials.values()), warning=self.warning,
@@ -167,6 +254,7 @@ class Monitor:
                 self.credentials = values
                 self.generation += 1
                 self.checked = self.access = self.last_check = None
+                self.checking, self.queued = False, all(values.values())
                 self.status = "unverified"
                 self.detail = "Checking Amazon…" if all(values.values()) else "Automatic checks are off."
                 self.wake.set()
@@ -197,12 +285,14 @@ class Monitor:
                     or self.status != "rebuild" or not all(self.credentials.values())):
                 return False
             self.approved, self.offer = self.offer, None
+            self.queued = True
             self.wake.set()
             return True
 
     def check(self):
         with self.lock:
             credentials, generation = self.credentials, self.generation
+            self.checking, self.queued = True, False
             approved, self.approved = self.approved, None
             self.offer = None
             mode = self.login.mode
@@ -224,9 +314,12 @@ class Monitor:
                 else:
                     result = verify(*args, review=lambda token, remote: review.append((token, remote)))
                 access = True
+            except CheckError as error:
+                access = False
+                result = "unverified", str(error)
             except Exception:
                 access = False
-                result = "unverified", "Check Amazon developer access, locale and connectivity."
+                result = "unverified", "Unexpected verification error. Check the app version and retry."
         if review and result[0] == "rebuild":
             token, remote = review[0]
             fingerprint = digest(normalized(remote))
@@ -267,6 +360,8 @@ class Monitor:
             if generation != self.generation:
                 return
             self.access = access
+            self.checking = False
+            self.last_check = time.monotonic()
             self.offer = offer
             self.status, self.detail = result
             self.checked = datetime.now(timezone.utc).isoformat()
@@ -307,11 +402,10 @@ class Monitor:
     def run(self):
         while True:
             self.wake.clear()
-            now = time.monotonic()
-            remaining = 0 if self.last_check is None else 30 - (now - self.last_check)
+            with self.lock:
+                remaining = self.cooldown()
             if remaining <= 0:
                 self.check()
-                self.last_check = time.monotonic()
             delay = remaining if remaining > 0 else {"building": 60, "unverified": 900}.get(
                 self.status, 21600)
             try:

@@ -118,7 +118,10 @@ The app exchanges the code with Amazon using PKCE, saves the profile and
 refresh token in private app data, and obtains fresh access tokens on demand.
 Protect backups accordingly. Checks run on startup and every six hours, every minute
    during builds, and after 15 minutes if unverified. **Check now** requests
-   a background check (minimum 30 seconds apart). Allow outbound HTTPS to
+   a background check. The button shows progress and counts down the 30 seconds
+   after completion. The result includes the check time and, on failure, the
+   affected step, HTTP status and recognised error code when available.
+   A language or model error does not require a new sign-in. Allow outbound HTTPS to
    `api.amazon.com` and `api.amazonalexa.com`.
 
 The app reads the development model and checks its revision against the
