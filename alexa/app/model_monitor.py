@@ -21,6 +21,16 @@ class CheckError(ValueError):
     """Only fixed diagnostics and allowlisted codes are safe for ingress."""
 
 
+class BadFormat(CheckError):
+    """A response was received, but the expected structure is absent."""
+
+
+class RequestRejected(CheckError):
+    def __init__(self, status, detail):
+        super().__init__(detail)
+        self.status = status
+
+
 def rejection(reply):
     status = reply.status
     code = ""
@@ -46,13 +56,15 @@ def rejection(reply):
         hint = "Amazon rejected the saved grant. Reconnect to Amazon."
     elif code == " · invalid_client":
         hint = "Check the security profile credentials before reconnecting."
-    return CheckError(f"HTTP {status}{code}. {hint}")
+    return RequestRejected(status, f"HTTP {status}{code}. {hint}")
 
 
 @contextmanager
 def stage(name):
     try:
         yield
+    except RequestRejected as error:
+        raise RequestRejected(error.status, f"{name}: {error}") from None
     except CheckError as error:
         raise CheckError(f"{name}: {error}") from None
     except TimeoutError:
@@ -64,7 +76,7 @@ def stage(name):
     except OSError:
         raise CheckError(f"{name}: Could not reach Amazon over HTTPS.") from None
     except (ValueError, TypeError, KeyError, AttributeError):
-        raise CheckError(f"{name}: Unexpected Amazon response format.") from None
+        raise BadFormat(f"{name}: Unexpected Amazon response format.") from None
 
 
 def request(host, path, *, form=None, bearer=None):
@@ -97,6 +109,67 @@ def normalized(value):
     return value
 
 
+def status_shape(status):
+    # Never echo arbitrary keys, values, skill IDs or response bodies.
+    if not isinstance(status, dict):
+        return "expected an object, received " + type(status).__name__
+    known = ("manifest", "interactionModel", "interactionModels", "skill", "status",
+             "resources", "hostedSkillDeployment", "hostedSkillProvisioning")
+    fields = [key + ":" + type(status[key]).__name__ for key in known if key in status]
+    return f"{len(status)} fields ({', '.join(fields) or 'none recognised'})"
+
+
+def build_info(status, locale):
+    if not isinstance(status, dict) or not isinstance(status.get("interactionModel"), dict):
+        raise CheckError("Skill access: " + status_shape(status) + ".")
+    languages = status["interactionModel"]
+    if locale not in languages:
+        available = sorted(k for k in languages if re.fullmatch("[a-z]{2}-[A-Z]{2}", k))
+        raise CheckError(f"Language: Amazon did not list {locale} for this skill. "
+                         f"Reported languages: {', '.join(available[:20]) or 'none'}.")
+    with stage("Build status"):
+        info = languages[locale]
+        update = info["lastUpdateRequest"]
+        if not isinstance(update["status"], str):
+            raise ValueError
+        details = update.get("buildDetails", {})
+        steps = details.get("steps", [])
+        if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
+            raise ValueError
+        builds = [s for s in steps if s.get("name") == "LANGUAGE_MODEL_FULL_BUILD"]
+        if len(builds) > 1:
+            raise ValueError
+        full = builds[0] if builds else {}
+        return info, update, full
+
+
+def read_build(base, locale, token):
+    failures = []
+    for suffix in ("/status?resource=interactionModel", "/status"):
+        try:
+            with stage("Skill access"):
+                status, _ = request("api.amazonalexa.com", base + suffix, bearer=token)
+        except BadFormat as error:
+            failures.append(str(error))
+            continue
+        try:
+            return build_info(status, locale)
+        except CheckError as error:
+            failures.append(str(error))
+    if failures[0] == failures[1]:
+        raise BadFormat("Both status requests: " + failures[0])
+    raise BadFormat(f"Filtered: {failures[0]} Full: {failures[1]}")
+
+
+def read_model(base, locale, token):
+    with stage("Model download"):
+        remote, tag = request("api.amazonalexa.com", base + "/stages/development/interactionModel/locales/" + locale,
+                              bearer=token)
+        if not isinstance(remote["interactionModel"]["languageModel"]["intents"], list):
+            raise ValueError
+        return remote["interactionModel"], (tag or "").strip('"')
+
+
 def verify(skill, locale, model, credentials, rotate=None, review=None):
     with stage("Amazon sign-in refresh"):
         auth, _ = request("api.amazon.com", "/auth/o2/token",
@@ -110,24 +183,20 @@ def verify(skill, locale, model, credentials, rotate=None, review=None):
             rotate(refresh)
         except OSError:
             raise CheckError("Could not save renewed Amazon credentials. Check app storage.") from None
-    host = "api.amazonalexa.com"
     base = f"/v1/skills/{skill}"
-    with stage("Skill access"):
-        status, _ = request(host, base + "/status?resource=interactionModel", bearer=token)
-        languages = status["interactionModel"]
-        if not isinstance(languages, dict):
-            raise ValueError
-    if locale not in languages:
-        available = sorted(k for k in languages if re.fullmatch("[a-z]{2}-[A-Z]{2}", k))
-        raise CheckError(f"Language: Amazon did not list {locale} for this skill. "
-                         f"Reported languages: {', '.join(available[:20]) or 'none'}.")
-    with stage("Build status"):
-        info = languages[locale]
-        update = info["lastUpdateRequest"]
-        if not isinstance(update["status"], str):
-            raise ValueError
-        steps = (update.get("buildDetails") or {}).get("steps") or []
-        full = next((s for s in steps if s.get("name") == "LANGUAGE_MODEL_FULL_BUILD"), {})
+    try:
+        info, update, full = read_build(base, locale, token)
+    except (BadFormat, RequestRejected) as error:
+        if isinstance(error, RequestRejected) and error.status not in (400, 403, 404, 410):
+            raise
+        # A readable model alone never establishes a successful build or
+        # permits an import. Only report the comparison as diagnostic evidence.
+        try:
+            remote, _ = read_model(base, locale, token)
+        except CheckError as download_error:
+            raise CheckError(f"{error} {download_error}") from None
+        comparison = "matches" if normalized(remote) == normalized(model["interactionModel"]) else "differs from"
+        raise CheckError(f"Downloaded model {comparison} the app model. Build unverified. {error}") from None
     if update["status"] == "IN_PROGRESS" or (
             update["status"] == "SUCCEEDED" and full.get("status") == "IN_PROGRESS"):
         return "building", "Amazon is building this locale."
@@ -138,20 +207,16 @@ def verify(skill, locale, model, credentials, rotate=None, review=None):
         return "failed", prefix + "Open Build History for error details."
     if update["status"] != "SUCCEEDED" or (full and full.get("status") != "SUCCEEDED"):
         return "unverified", "Amazon has not confirmed a successful build."
-    with stage("Model download"):
-        remote, tag = request(host, base + "/stages/development/interactionModel/locales/" + locale,
-                              bearer=token)
-        if not isinstance(remote["interactionModel"]["languageModel"]["intents"], list):
-            raise ValueError
-        revision = (tag or "").strip('"')
+    remote, revision = read_model(base, locale, token)
+    with stage("Build status"):
         built = (info.get("eTag") or "").strip('"')
     if not revision or not built:
         return "unverified", "Revision check: Amazon omitted the model or build ETag."
     if revision != built:
         return "unverified", "Revision check: the model and build differ. Check again after the build."
-    if normalized(remote["interactionModel"]) != normalized(model["interactionModel"]):
+    if normalized(remote) != normalized(model["interactionModel"]):
         if review:
-            review(token, remote["interactionModel"])
+            review(token, remote)
         return "rebuild", "Amazon’s development model differs. Review any custom edits before replacing it."
     return "current", "Amazon confirmed a successful build of the matching model."
 

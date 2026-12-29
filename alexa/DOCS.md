@@ -103,13 +103,17 @@ No publishing is required.
 1. Open Home Assistant over HTTPS in a browser. After saving the skill and
    Echo language, select **Automatic Amazon verification → Connect to Amazon**.
 2. In the [Login with Amazon console](https://developer.amazon.com/loginwithamazon/console/site/lwa/overview.html)
-   create a separate security profile. In **Web Settings → Edit**, add the
-   wizard's exact **Allowed Return URL** (not Allowed Origins). Save. Use
+   create a separate security profile. In **General**, enter the URL of your
+   privacy notice. If the [project notice](https://github.com/DaFern/ha-alexa-actionable-notifications/blob/main/PRIVACY.md)
+   describes your installation, copy its URL from **Amazon security profile · Both URLs**.
+   This section stays available after connection. In **Web Settings → Edit**, add the
+   wizard's exact **Allowed Return URL** (not Allowed Origins). Save. If Edit
+   is off-screen in Chrome, switch to Desktop site and scroll right. Use
    this profile's Client ID and Client Secret, not the step 5 values.
 3. Choose a mode (below), enter the Client ID, choose **Prepare Amazon sign-in**,
    then **Sign in with Amazon**. Sign in as the developer who owns the skill.
 4. On Amazon's ask-cli page, copy the **entire address bar URL**, not just the
-   displayed code. Paste it and the profile's Client Secret into the same
+   displayed code. Ignore the terminal prompt. Paste the URL and the profile's Client Secret into the same
    wizard tab within ten minutes. Choose **Finish connection**. The URL is
    sensitive and single-use. No CLI, new public route or app restart is needed.
    If the page expired or you declined consent, start a fresh sign-in.
@@ -123,6 +127,11 @@ Protect backups accordingly. Checks run on startup and every six hours, every mi
    affected step, HTTP status and recognised error code when available.
    A language or model error does not require a new sign-in. Allow outbound HTTPS to
    `api.amazon.com` and `api.amazonalexa.com`.
+
+If Amazon omits usable model status from the filtered response, the app
+requests full skill status. If build evidence is unavailable, an independent
+download can show whether the contents match, but cannot verify the build
+or authorise an update. Diagnostics report only known fields and types.
 
 The app reads the development model and checks its revision against the
 successful build for that locale, then compares the contents including your

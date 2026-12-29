@@ -206,9 +206,11 @@ class ModelTests(unittest.TestCase):
         status = ({"interactionModel": {"en-GB": info}}, None)
         for replies, detail in [
             ([TimeoutError("private")], "Amazon sign-in refresh: Amazon timed out"),
-            ([auth, mm.rejection(Mock(status=403))], "Skill access: HTTP 403"),
-            ([auth, ({"interactionModel": {"en-US": info, "private": {}}}, None)], "Reported languages: en-US"),
-            ([auth, ({"interactionModel": {"en-GB": {}}}, None)], "Build status: Unexpected"),
+            ([auth, mm.rejection(Mock(status=403)), (monitor.model, "revision")], "Skill access: HTTP 403"),
+            ([auth, ({}, None), ({"interactionModel": {"en-US": info, "private": {}}}, None),
+              (monitor.model, "revision")], "Reported languages: en-US"),
+            ([auth, ({}, None), ({"interactionModel": {"en-GB": {}}}, None),
+              (monitor.model, "revision")], "Build status: Unexpected"),
             ([auth, status, mm.rejection(Mock(status=404))], "Model download: HTTP 404"),
             ([auth, status, ({"private": True}, "revision")], "Model download: Unexpected"),
         ]:
@@ -218,6 +220,50 @@ class ModelTests(unittest.TestCase):
             self.assertIn(detail, monitor.detail)
             self.assertNotIn("private", json.dumps(monitor.snapshot()))
             self.assertIsNone(monitor.offer)
+
+    def test_complete_status_fallback_still_requires_matching_revision(self):
+        monitor = self.monitor(**self.auto)
+        info = {"lastUpdateRequest": {"status": "SUCCEEDED"}, "eTag": "revision"}
+        for tag, expected in [("old", "unverified"), ("revision", "current")]:
+            self.request.reset_mock()
+            self.request.side_effect = [
+                (dict(access_token="fixture"), None), ({"manifest": {}}, None),
+                ({"interactionModel": {"en-GB": info}}, None), (monitor.model, tag)]
+            monitor.check()
+            self.assertEqual(monitor.status, expected)
+            paths = [call.args[1] for call in self.request.call_args_list]
+            self.assertTrue(paths[1].endswith("/status?resource=interactionModel"))
+            self.assertTrue(paths[2].endswith("/status"))
+            self.assertTrue(paths[3].endswith("/stages/development/interactionModel/locales/en-GB"))
+
+    def test_independent_download_never_authorises_write_or_confirmation(self):
+        monitor = self.connect("auto")
+        remote = deepcopy(monitor.model)
+        monitor.baseline = dict(version=1, digest=mm.digest(mm.normalized(remote["interactionModel"])))
+        monitor.release["version"] = 2
+        with patch.object(mm.skill_package, "update") as update:
+            for expected in ("matches", "differs from"):
+                self.request.side_effect = [
+                    (dict(access_token="fixture"), None), ({"private-key": "private"}, None),
+                    ({"manifest": {"private": True}, "interactionModel": ["private"]}, None),
+                    (remote, "revision")]
+                monitor.check()
+                self.assertIn(expected, monitor.detail)
+                self.assertIn("interactionModel:list", monitor.detail)
+                self.assertNotIn("private", monitor.detail)
+                self.assertEqual(monitor.status, "unverified")
+                self.assertIsNone(monitor.offer)
+                self.assertIsNone(monitor.confirmed)
+                self.assertEqual(monitor.baseline["version"], 1)
+                monitor.model["interactionModel"]["languageModel"]["intents"].pop()
+            update.assert_not_called()
+
+    def test_rate_limit_stops_followup_requests(self):
+        monitor = self.monitor(**self.auto)
+        self.request.side_effect = [(dict(access_token="fixture"), None), mm.rejection(Mock(status=429))]
+        monitor.check()
+        self.assertEqual(self.request.call_count, 2)
+        self.assertIn("HTTP 429", monitor.detail)
 
     def test_check_progress_and_cooldown(self):
         monitor = self.monitor(**self.auto)

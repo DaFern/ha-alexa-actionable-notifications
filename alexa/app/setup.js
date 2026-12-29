@@ -192,7 +192,20 @@ function downloadModel(source, filename) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-let amazonTicket, amazonBusy = false;
+let amazonTicket, amazonDeadline, amazonBusy = false;
+
+function showExpiry() {
+  if (!amazonTicket) return;
+  const left = Math.max(0, Math.ceil((amazonDeadline - Date.now()) / 1000));
+  el("amazonExpiry").textContent = left ?
+    `Finish in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}. Keep this tab open.` :
+    "Sign-in expired. Choose Cancel, then Connect to Amazon for a new sign-in.";
+  if (!left) {
+    el("amazonSave").disabled = true;
+    el("amazonSignIn").removeAttribute("href");
+    el("amazonResult").value = el("amazonSecret").value = "";
+  }
+}
 
 function closeAmazon() {
   el("amazonMode").disabled = false;
@@ -202,6 +215,8 @@ function closeAmazon() {
   el("amazonSignIn").removeAttribute("href");
   for (const id of ["amazonClient", "amazonSecret", "amazonResult"]) el(id).value = "";
   el("amazonGuide").hidden = el("amazonFinish").hidden = true;
+  el("amazonProfile").open = false;
+  el("amazonConnect").hidden = !!app.model_status?.automatic;
   el("amazonClient").disabled = el("amazonBegin").hidden = false;
 }
 
@@ -212,12 +227,24 @@ async function amazonAction(action) {
   if (action === "begin") {
     data.mode = el("amazonMode").value;
     data.client = el("amazonClient").value.trim();
-    if (!data.client) { message.textContent = "Enter the profile’s Client ID."; return; }
+    if (!/^amzn1\.application-oa2-client\.[A-Za-z0-9_-]{1,200}$/.test(data.client)) {
+      message.textContent = "Use the Client ID beginning amzn1.application-oa2-client. from Web Settings.";
+      return;
+    }
   } else if (action === "finish") {
     data.ticket = amazonTicket;
     data.url = el("amazonResult").value.trim();
     data.secret = el("amazonSecret").value.trim();
-    if (!data.url || !data.secret) { message.textContent = "Enter both fields first."; return; }
+    try {
+      const address = new URL(data.url);
+      if (!data.url.startsWith(app.model_status.return_url + "?") ||
+          !address.searchParams.get("code") || !address.searchParams.get("state") || address.hash) throw new Error();
+    } catch {
+      message.textContent = "Copy the full address from the ask-cli tab after approving. The code alone or either setup URL won’t work.";
+      el("amazonResult").focus();
+      return;
+    }
+    if (!data.secret) { message.textContent = "Paste the Client Secret from Web Settings → Show Secret."; return; }
     el("amazonResult").value = el("amazonSecret").value = "";
   } else if (!confirm("Stop automatic checks and remove the wizard connection? Amazon permissions can be revoked separately.")) return;
   amazonBusy = true;
@@ -231,6 +258,8 @@ async function amazonAction(action) {
     });
     if (action === "begin") {
       amazonTicket = result.ticket;
+      amazonDeadline = Date.now() + 600000;
+      showExpiry();
       el("amazonSignIn").href = result.url;
       el("amazonClient").disabled = el("amazonBegin").hidden = true;
       el("amazonFinish").hidden = false;
@@ -290,6 +319,7 @@ function buildReport(settings) {
   el("buildHelp").hidden = !state.locale;
   el("buildNotice").textContent = `${settings.options.invocation_name} · ${state.notice}`;
   el("buildCheck").hidden = !state.automatic || !state.locale;
+  el("amazonCheckHelp").hidden = !state.automatic;
   cooldownUntil = Date.now() + (state.cooldown || 0) * 1000;
   checkProgress();
   const busy = state.checking || state.queued;
@@ -299,7 +329,8 @@ function buildReport(settings) {
       state.queued ? "Request queued. Results will appear here." :
       state.checked ? `${names[state.status]} · ${new Date(state.checked).toLocaleTimeString()}. ${state.detail}` : "";
   } else el("buildFeedback").textContent = "";
-  const secure = window.isSecureContext;
+  const secure = window.isSecureContext && location.protocol === "https:";
+  el("amazonLocal").hidden = secure;
   el("amazonStatus").textContent = state.automatic ?
     (busy ? "Checking Amazon…" : state.access === false ? "Verification failed" : state.access ? "Connected" : "Credentials saved") :
     !state.locale ? "Not connected · Save your Echo language first." :
@@ -312,7 +343,6 @@ function buildReport(settings) {
   if (state.offer && !secure) el("amazonStatus").textContent += " Open over HTTPS to approve.";
   el("amazonConnect").disabled = !state.locale || !secure;
   el("amazonDisconnect").hidden = !state.automatic;
-  el("amazonReturn").value = state.return_url || "";
   if (state.automatic && state.access !== null) el("amazonMessage").textContent = "";
   el("buildAck").hidden = state.automatic || state.confirmed === "manual" || state.status !== "unverified";
   el("activeDownload").onclick = () => {
@@ -572,6 +602,8 @@ async function start() {
   for (const [code, label] of Object.entries(app.locales))
     el("locale").add(new Option(`${label} · ${code}`, code));
   if (app.model_status?.locale) el("locale").value = app.model_status.locale;
+  block("amazonPrivacy", "Consent Privacy Notice URL", el("privacyLink").href);
+  if (app.model_status?.return_url) block("amazonReturn", "Allowed Return URLs", app.model_status.return_url);
   el("amazonMode").onchange = () => {
     const mode = el("amazonMode").value;
     el("amazonWrite").hidden = mode === "read";
@@ -583,11 +615,13 @@ async function start() {
   };
   el("amazonUpdate").onclick = () => modelAction("update");
   el("amazonConnect").onclick = () => {
+    el("amazonConnect").hidden = true;
+    el("amazonProfile").open = true;
     el("amazonGuide").hidden = false;
     el("amazonMessage").textContent = "";
+    el("amazonProfile").scrollIntoView({block: "start"});
   };
   el("amazonCancel").onclick = () => { closeAmazon(); el("amazonMessage").textContent = ""; };
-  el("amazonReturn").onclick = event => event.target.select();
   el("amazonBegin").onclick = () => amazonAction("begin");
   el("amazonSave").onclick = () => amazonAction("finish");
   el("amazonDisconnect").onclick = () => amazonAction("disconnect");
@@ -595,6 +629,7 @@ async function start() {
   el("buildAck").onclick = () => modelAction("acknowledge");
   let nextRefresh = 0;
   setInterval(async () => {
+    if (!amazonBusy && !document.hidden) showExpiry();
     if (document.hidden || applying || amazonBusy || submittingModel || !app.model_status?.automatic) return;
     checkProgress();
     const previous = app.model_status;

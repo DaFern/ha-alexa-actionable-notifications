@@ -155,14 +155,26 @@ test("guided mobile Amazon connection, check and disconnect", async t => {
     "/echoes.json": {status: "ready", echoes: []}, "/amazon-login": respond, "/model-action": respond});
   await page.waitForSelector("#refresh:enabled", {visible: true});
   await page.click("#amazonConnect");
+  assert.equal(await page.$eval("#amazonProfile", e => e.open), true);
+  assert.equal(await page.$eval("#amazonPrivacy pre", e => e.textContent),
+    "https://github.com/DaFern/ha-alexa-actionable-notifications/blob/main/PRIVACY.md");
+  assert.equal(await page.$eval("#amazonReturn pre", e => e.textContent), state.return_url);
+  assert.equal(await page.$$eval("#amazonProfile button", buttons => buttons.length), 2);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.type("#amazonClient", "amzn1.application-oa2-client.test");
   await page.click("#amazonBegin");
   await page.waitForSelector("#amazonSignIn", {visible: true});
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  await page.type("#amazonResult", "https://example.org/return?code=test");
+  await page.type("#amazonResult", "just-a-code");
+  await page.click("#amazonSave");
+  await page.waitForFunction(() => document.querySelector("#amazonMessage").textContent.includes("full address"));
+  assert.equal(calls.length, 1);
+  await page.$eval("#amazonResult", e => e.value = "");
+  await page.type("#amazonResult", "https://example.org/return?code=test&state=fixture");
   await page.type("#amazonSecret", "fixture");
   await page.click("#amazonSave");
   await page.waitForSelector("#buildCheck", {visible: true});
+  assert.equal(await page.$eval("#amazonProfile", e => e.hidden), false);
   assert.equal(await page.$eval("#amazonSecret", e => e.value), "");
   assert.equal(await page.$eval("#amazonResult", e => e.value), "");
   await page.click("#buildCheck");
@@ -205,7 +217,8 @@ test("manual check shows progress, safe failure, countdown and successful retry"
 });
 
 test("write modes are opt-in and model replacement requires confirmation", async t => {
-  const state = {locale: "en-GB", version: 1, status: "rebuild", automatic: false};
+  const state = {locale: "en-GB", version: 1, status: "rebuild", automatic: false,
+    return_url: "https://example.org/return"};
   const calls = [];
   const page = await open(t, {
     "/settings.json": {...settings, configured: true, model_status: state},
@@ -225,10 +238,10 @@ test("write modes are opt-in and model replacement requires confirmation", async
   await page.select("#amazonMode", "auto");
   await page.waitForSelector("#amazonWrite", {visible: true});
   await page.select("#amazonMode", "ask");
-  await page.type("#amazonClient", "fixture");
+  await page.type("#amazonClient", "amzn1.application-oa2-client.fixture");
   await page.click("#amazonBegin");
   await page.waitForSelector("#amazonSave", {visible: true});
-  await page.type("#amazonResult", "fixture");
+  await page.type("#amazonResult", "https://example.org/return?code=test&state=fixture");
   await page.type("#amazonSecret", "fixture");
   await page.click("#amazonSave");
   await page.waitForSelector("#amazonUpdate", {visible: true});
