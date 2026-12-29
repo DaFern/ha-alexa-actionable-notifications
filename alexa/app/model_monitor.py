@@ -9,6 +9,7 @@ import time
 from urllib.parse import urlencode
 
 from model_release import MODEL, RELEASES, digest
+from amazon_login import AmazonLogin, FIELDS, RETURN_URL
 
 
 def request(host, path, *, form=None, bearer=None):
@@ -40,10 +41,13 @@ def normalized(value):
     return value
 
 
-def verify(skill, locale, model, credentials):
+def verify(skill, locale, model, credentials, rotate=None):
     auth, _ = request("api.amazon.com", "/auth/o2/token",
                       form={"grant_type": "refresh_token", **credentials})
     token = auth["access_token"]
+    refresh = auth.get("refresh_token")
+    if rotate and isinstance(refresh, str) and refresh and refresh != credentials["refresh_token"]:
+        rotate(refresh)
     host = "api.amazonalexa.com"
     base = f"/v1/skills/{skill}"
     status, _ = request(host, base + "/status?resource=interactionModel", bearer=token)
@@ -79,8 +83,10 @@ class Monitor:
         self.path = directory / "state.json"
         self.skill = options["skill_id"].strip()
         self.locale = options.get("model_locale") or ""
-        self.credentials = {k: options.get("smapi_" + k) or ""
-                            for k in ("client_id", "client_secret", "refresh_token")}
+        self.login = AmazonLogin(directory, self.skill, options)
+        self.credentials = self.login.load()
+        self.generation = 0
+        self.access = None
         self.model = json.loads(MODEL.read_text())
         self.model["interactionModel"]["languageModel"]["invocationName"] = (
             options.get("invocation_name", "notification helper").strip().lower())
@@ -119,7 +125,46 @@ class Monitor:
             return dict(version=self.release["version"], notice=self.release["notice"],
                         locale=self.locale, status=self.status, detail=self.detail,
                         pending=self.pending, confirmed=self.confirmed, checked=self.checked,
-                        automatic=all(self.credentials.values()), warning=self.warning)
+                        automatic=all(self.credentials.values()), warning=self.warning,
+                        access=self.access, return_url=RETURN_URL,
+                        legacy=any(self.login.legacy.values()))
+
+    def connection(self, data):
+        if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
+            raise ValueError
+        if not self.login.lock.acquire(blocking=False):
+            raise ValueError
+        try:
+            if data == {"action": "disconnect"}:
+                self.login.flow = None
+                values = dict.fromkeys(FIELDS, "")
+            elif not self.locale or all(self.credentials.values()):
+                raise ValueError
+            elif data.keys() == {"action", "client"} and data["action"] == "begin":
+                return self.login.begin(data["client"])
+            elif data.keys() == {"action", "ticket", "url", "secret"} and data["action"] == "finish":
+                values = self.login.finish(data["ticket"], data["url"], data["secret"], request)
+            else:
+                raise ValueError
+            with self.lock:
+                self.login.save(values)
+                self.credentials = values
+                self.generation += 1
+                self.checked = self.access = self.last_check = None
+                self.status = "unverified"
+                self.detail = "Checking Amazon…" if all(values.values()) else "Automatic checks are off."
+                self.wake.set()
+            return self.snapshot()
+        finally:
+            self.login.lock.release()
+
+    def rotate(self, generation, refresh):
+        with self.lock:
+            if generation != self.generation:
+                return
+            values = dict(self.credentials, refresh_token=refresh)
+            self.login.save(values)
+            self.credentials = values
 
     def acknowledge(self):
         with self.lock:
@@ -131,17 +176,25 @@ class Monitor:
             return not self.warning
 
     def check(self):
+        with self.lock:
+            credentials, generation = self.credentials, self.generation
+        access = None
         if not self.locale:
             result = "unverified", "Select your Echo language in step 2 and save in step 6."
-        elif not all(self.credentials.values()):
-            result = "unverified", ("Incomplete Amazon settings." if any(self.credentials.values())
-                                    else "Automatic checks are optional. See app Documentation.")
+        elif not all(credentials.values()):
+            result = "unverified", "Automatic checks are off. You can confirm a build manually."
         else:
             try:
-                result = verify(self.skill, self.locale, self.model, self.credentials)
+                result = verify(self.skill, self.locale, self.model, credentials,
+                                lambda refresh: self.rotate(generation, refresh))
+                access = True
             except Exception:
+                access = False
                 result = "unverified", "Check Amazon developer access, locale and connectivity."
         with self.lock:
+            if generation != self.generation:
+                return
+            self.access = access
             self.status, self.detail = result
             self.checked = datetime.now(timezone.utc).isoformat()
             if self.status == "current":

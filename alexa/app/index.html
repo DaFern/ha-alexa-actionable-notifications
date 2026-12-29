@@ -28,7 +28,37 @@
       </ol>
       <button id="buildAck" hidden>I’ve confirmed a successful build</button>
     </details>
-    <button id="buildCheck" hidden>Check Amazon now</button>
+    <div class="requirement" id="amazonPanel" hidden>
+      <h2>Automatic Amazon verification</h2>
+      <p id="amazonStatus" role="status"></p>
+      <div class="links">
+        <button id="amazonConnect" class="primary">Connect to Amazon</button>
+        <button id="buildCheck" hidden>Check now</button>
+        <button id="amazonDisconnect" hidden>Disconnect</button>
+      </div>
+      <div id="amazonGuide" hidden>
+        <p>Use the Amazon developer account that owns this skill. This requests read-only access to skills and interaction models.</p>
+        <ol>
+          <li>Create a separate security profile in the <a href="https://developer.amazon.com/loginwithamazon/console/site/lwa/overview.html" target="_blank" rel="noopener noreferrer">Login with Amazon console ↗</a>.</li>
+          <li>Choose the gear → Web Settings → Edit. Add this exact <b>Allowed Return URL</b> and save:
+            <input id="amazonReturn" aria-label="Allowed Return URL" readonly>
+          </li>
+          <li>Copy the profile’s Client ID below. Keep its Client Secret handy for the final step.</li>
+        </ol>
+        <label>Client ID<input id="amazonClient" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <button id="amazonBegin">Prepare Amazon sign-in</button>
+        <div id="amazonFinish" hidden>
+          <div class="links"><a id="amazonSignIn" target="_blank" rel="noopener noreferrer">Sign in with Amazon ↗</a></div>
+          <p>Approve access, then copy the <b>entire address</b> from the browser’s address bar on the ask-cli page. Return here within 10 minutes. No terminal is needed.</p>
+          <label>Returned URL<input id="amazonResult" type="password" autocomplete="off" spellcheck="false"></label>
+          <label>Profile Client Secret<input id="amazonSecret" type="password" autocomplete="off" spellcheck="false"></label>
+          <small>Use the security profile values, not your Amazon password or step 5 settings. The app stores the connection in private app data.</small>
+          <button class="primary" id="amazonSave">Finish connection</button>
+        </div>
+        <button id="amazonCancel">Cancel</button>
+      </div>
+      <p id="amazonMessage" role="status"></p>
+    </div>
     <div id="buildFeedback" role="status"></div>
   </aside>
   <nav aria-label="Setup steps">

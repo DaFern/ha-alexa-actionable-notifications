@@ -77,7 +77,7 @@ registration and account linking. Use a private development skill.
 | `invocation_name` | Must match the integration and built model. Default: `notification helper`. Rebuild the model if changed. |
 | `backend` | The guide uses `alexa_actionable_notifications` automatically on new installations and preserves the existing value on upgrades. |
 | `model_locale` | English locale to monitor. Set in step 2 and save in step 6, or select it in Configuration. |
-| `smapi_client_id`, `smapi_client_secret`, `smapi_refresh_token` | Optional Login with Amazon developer authorisation for automatic checks. |
+| `smapi_client_id`, `smapi_client_secret`, `smapi_refresh_token` | Legacy manual credentials. New connections use the wizard instead. |
 
 One app instance serves one skill and one backend. Keep the original invocation
 name when moving a compatible skill from Lambda. There is no fallback to another
@@ -100,16 +100,25 @@ No publishing is required.
 
 ### Optional automatic verification
 
-1. Follow Amazon's [Get an access token for SMAPI](https://developer.amazon.com/en-US/docs/alexa/smapi/get-access-token-smapi.html)
-   instructions for the resource owner and client. Use a separate Login with
-   Amazon security profile and the ASK CLI on your own computer. Grant the
-   minimum permissions for Get skill status and Get interaction model.
-2. In the app's **Configuration** tab enter that profile's client ID and secret
-   and the resulting **refresh** token in the three `smapi_` fields. Save and
-   restart the app. Protect app configuration and backups like credentials.
-   Do not use the Home Assistant account-linking values from step 5.
-3. Open the web UI. Checks run on startup and every six hours, every minute
-   during builds, and after 15 minutes if unverified. **Check Amazon now** requests
+1. Open Home Assistant over HTTPS in a browser. After saving the skill and
+   Echo language, select **Automatic Amazon verification → Connect to Amazon**.
+2. In the [Login with Amazon console](https://developer.amazon.com/loginwithamazon/console/site/lwa/overview.html)
+   create a separate security profile. In **Web Settings → Edit**, add the
+   wizard's exact **Allowed Return URL** (not Allowed Origins). Save. Use
+   this profile's Client ID and Client Secret, not the step 5 values.
+3. Enter the Client ID, choose **Prepare Amazon sign-in**, then **Sign in with
+   Amazon**. Sign in as the developer who owns the skill. The app requests
+   `alexa::ask:skills:read` and `alexa::ask:models:read` only.
+4. On Amazon's ask-cli page, copy the **entire address bar URL**, not just the
+   displayed code. Paste it and the profile's Client Secret into the same
+   wizard tab within ten minutes. Choose **Finish connection**. The URL is
+   sensitive and single-use. No CLI, new public route or app restart is needed.
+   If the page expired or you declined consent, start a fresh sign-in.
+
+The app exchanges the code with Amazon using PKCE, saves the profile and
+refresh token in private app data, and obtains fresh access tokens on demand.
+Protect backups accordingly. Checks run on startup and every six hours, every minute
+   during builds, and after 15 minutes if unverified. **Check now** requests
    a background check (minimum 30 seconds apart). Allow outbound HTTPS to
    `api.amazon.com` and `api.amazonalexa.com`.
 
@@ -117,8 +126,11 @@ The app reads the development model and checks its revision against the
 successful build for that locale, then compares the contents including your
 invocation name. A different model can also mean custom edits. Missing evidence
 or a connection error leaves the status unverified and keeps outstanding warnings.
-To return to manual checks, clear all three SMAPI fields and restart the app.
-Revoke developer access at Amazon if no longer needed.
+**Disconnect** removes the wizard credentials locally and restores manual
+checks. Revoke access separately at Amazon if no longer needed. Existing
+0.1.10 credentials work until disconnected. A wizard connection or disconnect
+takes precedence over legacy settings, even after restart; remove old `smapi_`
+values separately from Configuration.
 
 ## HTTPS route
 

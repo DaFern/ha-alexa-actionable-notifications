@@ -226,6 +226,15 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None, 
             if not 0 < size <= 4096 or env["CONTENT_TYPE"] != "application/json":
                 raise ValueError
             raw = json.loads(env["wsgi.input"].read(size))
+            if env["PATH_INFO"] == "/amazon-login":
+                if not monitor:
+                    raise ValueError
+                try:
+                    result = monitor.connection(raw)
+                except Exception:
+                    # Never return Amazon errors, credentials or the pasted URL.
+                    return response(start, "400 Bad Request")
+                return response(start, "200 OK", json.dumps(result).encode(), "application/json")
             if env["PATH_INFO"] == "/model-action":
                 if not monitor or raw not in ({"action": "check"}, {"action": "acknowledge"}):
                     raise ValueError
@@ -276,7 +285,7 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None, 
         if env.get("REMOTE_ADDR") != SUPERVISOR:
             return response(start, "403 Forbidden")
         path = env["PATH_INFO"]
-        if path in ("/apply", "/trial", "/model-action") and env["REQUEST_METHOD"] == "POST":
+        if path in ("/apply", "/trial", "/model-action", "/amazon-login") and env["REQUEST_METHOD"] == "POST":
             return submit(env, start)
         if env["REQUEST_METHOD"] != "GET":
             return response(start, "405 Method Not Allowed")

@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "alexa/app"))
@@ -106,6 +107,72 @@ class ModelTests(unittest.TestCase):
                         releases + [dict(entry, version=1)], releases + [dict(entry, notice="other")]]:
             with self.assertRaises(ValueError):
                 validate(model, invalid, releases)
+
+    def begin(self, monitor):
+        start = monitor.connection(dict(action="begin", client="amzn1.application-oa2-client.test"))
+        query = parse_qs(urlsplit(start["url"]).query)
+        self.assertEqual(query["scope"], ["alexa::ask:skills:read alexa::ask:models:read"])
+        self.assertEqual(query["code_challenge_method"], ["S256"])
+        self.assertNotIn(start["ticket"], start["url"])
+        return dict(action="finish", ticket=start["ticket"], secret="fixture-secret",
+                    url=mm.RETURN_URL + "?code=fixture-code&state=" + query["state"][0])
+
+    def test_wizard_login_refresh_and_disconnect(self):
+        monitor = self.monitor()
+        finish = self.begin(monitor)
+        self.request.return_value = (dict(access_token="short", refresh_token="fixture-long"), None)
+        result = monitor.connection(finish)
+        self.assertTrue(result["automatic"])
+        self.assertNotIn("fixture", json.dumps(result))
+        form = self.request.call_args.kwargs["form"]
+        self.assertEqual(form["code"], "fixture-code")
+        self.assertEqual(form["grant_type"], "authorization_code")
+        self.assertIn("code_verifier", form)
+        self.assertEqual(monitor.login.path.stat().st_mode & 0o777, 0o600)
+        monitor = self.monitor()
+        self.assertTrue(monitor.snapshot()["automatic"])
+        self.assertFalse(self.monitor(skill_id="other").snapshot()["automatic"])
+        self.request.side_effect = [
+            (dict(access_token="fresh", refresh_token="rotated"), None),
+            ({"interactionModel": {"en-GB": {"lastUpdateRequest": {"status": "IN_PROGRESS"}}}}, None)]
+        monitor.check()
+        self.assertTrue(monitor.snapshot()["access"])
+        self.assertEqual(self.monitor().credentials["refresh_token"], "rotated")
+        monitor.connection({"action": "disconnect"})
+        self.assertNotIn("rotated", monitor.login.path.read_text())
+        self.assertFalse(self.monitor(**self.auto).snapshot()["automatic"])
+        self.assertTrue(monitor.acknowledge())
+
+    def test_reject_wrong_return_or_expired_flow(self):
+        monitor = self.monitor()
+        for variant in ("wrong-state", "wrong-site", "duplicate", "denied", "expired"):
+            data = self.begin(monitor)
+            if variant == "wrong-state":
+                data["url"] += "X"
+            elif variant == "wrong-site":
+                data["url"] = data["url"].replace("amazonaws.com", "example.org")
+            elif variant == "duplicate":
+                data["url"] += "&code=other"
+            elif variant == "denied":
+                data["url"] += "&error=access_denied"
+            else:
+                with patch("amazon_login.time.monotonic", return_value=float("inf")):
+                    with self.assertRaises(ValueError):
+                        monitor.connection(data)
+            with self.assertRaises(ValueError):
+                monitor.connection(data)
+        self.request.assert_not_called()
+
+    def test_disconnect_wins_over_inflight_check(self):
+        monitor = self.monitor(**self.auto)
+        def checking(*args):
+            monitor.connection({"action": "disconnect"})
+            args[-1]("stale")
+            return "current", "stale"
+        with patch.object(mm, "verify", checking):
+            monitor.check()
+        self.assertEqual(monitor.status, "unverified")
+        self.assertFalse(self.monitor(**self.auto).snapshot()["automatic"])
 
     def test_no_redirects_or_error_body_leaks(self):
         with patch.object(mm, "HTTPSConnection") as https:

@@ -46,6 +46,10 @@ async function open(t, data) {
       return request.respond({contentType, body: fs.readFileSync(path.join(app, file))});
     }
     if (pathname === "/favicon.ico") return request.respond({status: 204});
+    if (request.method() === "POST" && typeof data[pathname] === "function") {
+      const body = data[pathname](JSON.parse(request.postData()), request.headers()["x-setup-boot"]);
+      return request.respond({contentType: "application/json", body: JSON.stringify(body)});
+    }
     if (!(pathname in data) || request.method() !== "GET") {
       errors.push(`Unexpected request: ${request.method()} ${pathname}`);
       return request.abort();
@@ -132,6 +136,41 @@ test("mobile rebuild banner downloads the active model independently of draft ed
     return JSON.parse(await blob.text()).interactionModel.languageModel.invocationName;
   });
   assert.equal(name, options.invocation_name);
+});
+
+test("guided mobile Amazon connection, check and disconnect", async t => {
+  const options = {...settings.options, skill_id: "amzn1.ask.skill.test", ha_url: "https://example.org"};
+  const state = {locale: "en-GB", status: "unverified", version: 1, detail: "", warning: "",
+    automatic: false, return_url: "https://example.org/return"};
+  const calls = [];
+  const respond = (data, boot) => {
+    calls.push([data.action, boot, data.ticket]);
+    if (data.action === "begin") return {url: "https://www.amazon.com/ap/oa", ticket: "test"};
+    state.automatic = data.action !== "disconnect";
+    state.access = state.automatic;
+    return state;
+  };
+  const page = await open(t, {"/settings.json": {...settings, configured: true, options, model_status: state},
+    "/echoes.json": {status: "ready", echoes: []}, "/amazon-login": respond, "/model-action": respond});
+  await page.waitForSelector("#refresh:enabled", {visible: true});
+  await page.click("#amazonConnect");
+  await page.type("#amazonClient", "amzn1.application-oa2-client.test");
+  await page.click("#amazonBegin");
+  await page.waitForSelector("#amazonSignIn", {visible: true});
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.type("#amazonResult", "https://example.org/return?code=test");
+  await page.type("#amazonSecret", "fixture");
+  await page.click("#amazonSave");
+  await page.waitForSelector("#buildCheck", {visible: true});
+  assert.equal(await page.$eval("#amazonSecret", e => e.value), "");
+  assert.equal(await page.$eval("#amazonResult", e => e.value), "");
+  await page.click("#buildCheck");
+  await page.waitForFunction(() => document.querySelector("#buildFeedback").textContent.includes("requested"));
+  page.once("dialog", dialog => dialog.accept());
+  await page.click("#amazonDisconnect");
+  await page.waitForSelector("#amazonConnect", {visible: true});
+  assert.deepEqual(calls, [["begin", "initial", undefined], ["finish", "initial", "test"],
+    ["check", "initial", undefined], ["disconnect", "initial", undefined]]);
 });
 
 test("configured installations open Test directly; other backends skip companion discovery", async t => {

@@ -192,8 +192,65 @@ function downloadModel(source, filename) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
+let amazonTicket, amazonBusy = false;
+
+function closeAmazon() {
+  amazonTicket = undefined;
+  el("amazonSignIn").removeAttribute("href");
+  for (const id of ["amazonClient", "amazonSecret", "amazonResult"]) el(id).value = "";
+  el("amazonGuide").hidden = el("amazonFinish").hidden = true;
+  el("amazonClient").disabled = el("amazonBegin").hidden = false;
+}
+
+async function amazonAction(action) {
+  if (amazonBusy) return;
+  const message = el("amazonMessage");
+  const data = {action};
+  if (action === "begin") {
+    data.client = el("amazonClient").value.trim();
+    if (!data.client) { message.textContent = "Enter the profile’s Client ID."; return; }
+  } else if (action === "finish") {
+    data.ticket = amazonTicket;
+    data.url = el("amazonResult").value.trim();
+    data.secret = el("amazonSecret").value.trim();
+    if (!data.url || !data.secret) { message.textContent = "Enter both fields first."; return; }
+    el("amazonResult").value = el("amazonSecret").value = "";
+  } else if (!confirm("Stop automatic checks and remove the wizard connection? Amazon permissions can be revoked separately.")) return;
+  amazonBusy = true;
+  message.textContent = "Working…";
+  for (const id of ["amazonBegin", "amazonCancel", "amazonSave", "amazonDisconnect"]) el(id).disabled = true;
+  try {
+    const result = await load("./amazon-login", {
+      method: "POST", headers: {"Content-Type": "application/json", "X-Setup-Boot": app.boot},
+      body: JSON.stringify(data), signal: AbortSignal.timeout(20000),
+    });
+    if (action === "begin") {
+      amazonTicket = result.ticket;
+      el("amazonSignIn").href = result.url;
+      el("amazonClient").disabled = el("amazonBegin").hidden = true;
+      el("amazonFinish").hidden = false;
+      el("amazonSignIn").focus();
+      message.textContent = "";
+    } else {
+      closeAmazon();
+      buildReport({...app, model_status: result});
+      message.textContent = action === "finish" ? "Authorised. Checking your skill…" :
+        "Disconnected locally." + (result.legacy ? " Also clear old SMAPI fields in Configuration." : "");
+    }
+  } catch {
+    if (action === "finish") closeAmazon();
+    message.textContent = action === "begin" ? "Check the Client ID and try again." :
+      "Could not confirm. Reopen the guide to check the connection before retrying. Use a fresh sign-in and the full returned URL.";
+  } finally {
+    amazonBusy = false;
+    for (const id of ["amazonBegin", "amazonCancel", "amazonSave", "amazonDisconnect"]) el(id).disabled = false;
+  }
+}
+
 function buildReport(settings) {
   const state = settings.model_status;
+  app.model_status = state;
+  el("amazonPanel").hidden = !state;
   el("buildPanel").hidden = !settings.configured;
   if (!settings.configured) return;
   if (!state) {
@@ -213,6 +270,16 @@ function buildReport(settings) {
   el("buildHelp").hidden = !state.locale;
   el("buildNotice").textContent = `${settings.options.invocation_name} · ${state.notice}`;
   el("buildCheck").hidden = !state.automatic || !state.locale;
+  const secure = window.isSecureContext;
+  el("amazonStatus").textContent = state.automatic ?
+    (state.access === false ? "Connection needs attention" : state.access ? "Connected" : "Credentials saved") :
+    !state.locale ? "Not connected · Save your Echo language first." :
+    !secure ? "Not connected · Open Home Assistant over HTTPS to connect." : "Not connected · Optional";
+  el("amazonConnect").hidden = !!state.automatic;
+  el("amazonConnect").disabled = !state.locale || !secure;
+  el("amazonDisconnect").hidden = !state.automatic;
+  el("amazonReturn").value = state.return_url || "";
+  if (state.automatic && state.access !== null) el("amazonMessage").textContent = "";
   el("buildAck").hidden = state.automatic || state.confirmed === "manual" || state.status !== "unverified";
   el("activeDownload").onclick = () => {
     const active = structuredClone(model);
@@ -459,13 +526,24 @@ async function start() {
   for (const [code, label] of Object.entries(app.locales))
     el("locale").add(new Option(`${label} · ${code}`, code));
   if (app.model_status?.locale) el("locale").value = app.model_status.locale;
+  el("amazonConnect").onclick = () => {
+    el("amazonGuide").hidden = false;
+    el("amazonMessage").textContent = "";
+  };
+  el("amazonCancel").onclick = () => { closeAmazon(); el("amazonMessage").textContent = ""; };
+  el("amazonReturn").onclick = event => event.target.select();
+  el("amazonBegin").onclick = () => amazonAction("begin");
+  el("amazonSave").onclick = () => amazonAction("finish");
+  el("amazonDisconnect").onclick = () => amazonAction("disconnect");
   el("buildCheck").onclick = () => modelAction("check");
   el("buildAck").onclick = () => modelAction("acknowledge");
   setInterval(async () => {
-    if (document.hidden || applying || !app.model_status?.automatic) return;
+    if (document.hidden || applying || amazonBusy || !app.model_status?.automatic) return;
+    const previous = app.model_status;
     try {
       const updated = await load("./settings.json");
       if (updated.boot !== app.boot) throw new Error();
+      if (previous !== app.model_status || amazonBusy) return;
       buildReport(updated);
       el("buildFeedback").textContent = "";
     } catch {
