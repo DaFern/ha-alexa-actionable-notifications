@@ -44,7 +44,13 @@ class Questions(unittest.IsolatedAsyncioTestCase):
         self.services = {}
         entry = NS(entry_id="entry", data={"skill_invocation_name": "notification helper"})
         self.record = NS(id="speaker", platform="alexa_media", domain="media_player")
+        self.runner = NS(async_run=AsyncMock(), async_unload=AsyncMock())
+        self.script = NS(
+            async_validate_actions_config=AsyncMock(side_effect=lambda hass, sequence: sequence),
+            Script=MagicMock(return_value=self.runner),
+        )
         helpers = NS(
+            script=self.script,
             config_validation=MagicMock(),
             entity_registry=NS(async_get=lambda hass: NS(async_get=lambda target: self.record)),
             service=NS(
@@ -102,6 +108,133 @@ class Questions(unittest.IsolatedAsyncioTestCase):
         data = dict(config_entry_id="entry", alexa_device=ECHO, text="Saved & done.", whisper=True)
         data.update(fields)
         return self.services["speak_follow_up"](NS(context="caller", data=data))
+
+    def visual(self, **fields):
+        name = "ask_multiple_choice" if "answers" in fields else "ask_yes_no"
+        data = dict(config_entry_id="entry", alexa_device=ECHO, text="Ready?", timeout=1,
+                    whisper=False, on_timeout=[{"action": "script.silence"}])
+        if name == "ask_yes_no":
+            data.update(on_yes=[{"action": "script.accept"}], on_no=[{"action": "script.decline"}])
+        data.update(fields)
+        return self.services[name](NS(service=name, context="caller", data=data))
+
+    async def start_visual(self, **fields):
+        self.now += 5
+        self.launched.clear()
+        self.dialogue.attrs = {}
+        task = asyncio.create_task(self.visual(**fields))
+        await asyncio.wait_for(self.launched.wait(), 1)
+        return task
+
+    async def test_visual_yes_no_silence_and_explicit_stop(self):
+        for intent, action in [("AMAZON.YesIntent", "accept"), ("AMAZON.NoIntent", "decline"),
+                               ("timeout", "silence"), ("AMAZON.CancelIntent", None),
+                               ("AMAZON.StopIntent", None)]:
+            with self.subTest(intent=intent):
+                self.script.Script.reset_mock()
+                self.runner.async_run.reset_mock()
+                self.runner.async_unload.reset_mock()
+                task = await self.start_visual()
+                self.dialogue.turn(intent)
+                self.assertIsNone(await task)
+                if not action:
+                    self.script.Script.assert_not_called()
+                    continue
+                self.script.Script.assert_called_once()
+                self.assertEqual(self.script.Script.call_args.args[1], [{"action": f"script.{action}"}])
+                self.runner.async_run.assert_awaited_once_with(context="caller")
+                self.runner.async_unload.assert_awaited_once()
+
+    async def test_visual_choice_runs_only_bound_answer_after_cleanup(self):
+        coffee = [{"action": "light.turn_on", "target": {"entity_id": "light.kitchen"}},
+                  {"action": "script.coffee"}]
+        task = await self.start_visual(
+            text="Which drink?", whisper=True, silent_acknowledgement=True,
+            answers=[dict(label="Tea", actions=[{"action": "script.tea"}]),
+                     dict(label="Coffee", actions=coffee)])
+        offer = self.dialogue.registry.offers[self.token]
+        self.assertTrue(offer.whisper and offer.silent_acknowledgement)
+        self.assertEqual(offer.packet["text"], "Which drink?")
+        self.assertEqual(offer.packet["v"], 2)
+        self.assertTrue(offer.packet.get("read_options", True))
+        self.assertEqual(offer.packet["options"], [
+            {"id": "answer_1", "label": "Tea"}, {"id": "answer_2", "label": "Coffee"}])
+        self.bus.async_fire("alexa_actionable_notification", dict(
+            event_id=offer.packet["event"], offer_id=self.token, event_status="selected",
+            event_response_type="ResponseChoice", event_response="answer_1"))
+
+        async def run(**kwargs):
+            self.assertFalse(self.dialogue.registry.offers)
+            self.assertFalse(self.hass.data[self.module.PENDING])
+            self.assertFalse(any(self.bus.listeners.values()))
+
+        self.runner.async_run.side_effect = run
+        self.dialogue.turn("Select", Selections="Coffee")
+        await task
+        self.script.Script.assert_called_once()
+        self.assertEqual(self.script.Script.call_args.args[1], coffee)
+        self.runner.async_run.assert_awaited_once_with(context="caller")
+        self.runner.async_unload.assert_awaited_once()
+
+    async def test_visual_choice_invalid_cancel_empty_and_timeout(self):
+        for intent in ["AMAZON.CancelIntent", "invalid", "empty", "timeout"]:
+            task = await self.start_visual(answers=[dict(label="Coffee")])
+            if intent == "invalid":
+                for _ in range(2):
+                    self.dialogue.turn("Select", Selections="Milk")
+            elif intent == "empty":
+                self.dialogue.turn("Select", Selections="Coffee")
+            else:
+                self.dialogue.turn(intent)
+            await task
+            if intent != "timeout":
+                self.script.Script.assert_not_called()
+        self.script.Script.assert_called_once()
+        self.assertEqual(self.script.Script.call_args.args[1], [{"action": "script.silence"}])
+
+    async def test_visual_validate_before_speaking(self):
+        for labels in [[], [" "], ["Tea", " tea "], ["yes"], ["one"],
+                       ["a", "b", "c", "d", "e", "f"]]:
+            with self.assertRaises(ValueError):
+                await self.visual(answers=[dict(label=label) for label in labels])
+        self.script.async_validate_actions_config.side_effect = ValueError("invalid action")
+        with self.assertRaisesRegex(ValueError, "invalid action"):
+            await self.visual(on_timeout=[], on_no=[])
+        self.assertFalse(self.launched.is_set())
+        self.script.Script.assert_not_called()
+
+    async def test_visual_only_timeout_when_skill_opened(self):
+        self.hass.services.async_call = AsyncMock()
+        await self.visual(timeout=1)
+        self.script.Script.assert_not_called()
+        self.hass.services.async_call = self.launch
+        await self.visual(timeout=1)
+        self.script.Script.assert_called_once()
+        self.assertEqual(self.script.Script.call_args.args[1], [{"action": "script.silence"}])
+
+    async def test_visual_guard_cancel_busy_and_failed_launch_skip_branches(self):
+        task = await self.start_visual(answers=[dict(label="Tea", actions=[{"action": "script.tea"}])],
+                                       cancel_on_playback=PLAYER)
+        with self.assertRaisesRegex(RuntimeError, "busy"):
+            await self.visual()
+        self.set_state(PLAYER, "playing")
+        self.dialogue.turn("Select", Selections="Tea")
+        await task
+        self.now += 5
+        for failure in [RuntimeError(), TimeoutError()]:
+            self.hass.services.async_call = AsyncMock(side_effect=failure)
+            with self.assertRaisesRegex(RuntimeError, "could not complete"):
+                await self.visual()
+        self.script.Script.assert_not_called()
+
+    async def test_visual_script_failure_propagates_and_unloads(self):
+        self.runner.async_run.side_effect = RuntimeError("branch failed")
+        task = await self.start_visual()
+        self.dialogue.turn("AMAZON.YesIntent")
+        with self.assertRaisesRegex(RuntimeError, "branch failed"):
+            await task
+        self.script.Script.assert_called_once()
+        self.runner.async_unload.assert_awaited_once()
 
     async def answered(self):
         self.launched.clear()

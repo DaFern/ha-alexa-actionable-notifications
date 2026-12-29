@@ -1,3 +1,71 @@
+ask_yes_no:
+  fields:
+    config_entry_id: &skill
+      required: true
+      selector:
+        config_entry:
+          integration: alexa_actionable_notifications
+    alexa_device: &speaker
+      required: true
+      selector:
+        entity:
+          integration: alexa_media
+          domain: media_player
+    text: &question
+      required: true
+      selector:
+        text:
+    on_yes: &branch
+      selector:
+        action:
+    on_no: *branch
+    on_timeout: *branch
+    advanced_options: &question_options
+      collapsed: true
+      fields:
+        whisper: &toggle
+          default: false
+          selector:
+            boolean:
+        silent_acknowledgement: *toggle
+        timeout: &time_to_answer
+          default: 35
+          selector:
+            number:
+              min: 1
+              max: 90
+              unit_of_measurement: "s"
+        require_on:
+          selector:
+            entity:
+        cancel_on_playback:
+          selector:
+            entity:
+              domain: media_player
+        cancel_on_title_change: *toggle
+ask_multiple_choice:
+  fields:
+    config_entry_id: *skill
+    alexa_device: *speaker
+    text: *question
+    answers:
+      required: true
+      selector:
+        object:
+          multiple: true
+          label_field: "label"
+          fields:
+            label:
+              label: "Spoken answer"
+              required: true
+              selector:
+                text:
+            actions:
+              label: "If they choose this answer"
+              selector:
+                action:
+    on_timeout: *branch
+    advanced_options: *question_options
 send_actionable_notification:
   fields:
     config_entry_id:
@@ -19,24 +87,21 @@ send_actionable_notification:
       required: true
       selector:
         text:
-    whisper:
-      default: false
-      selector:
-        boolean:
-    silent_acknowledgement:
-      default: false
-      selector:
-        boolean:
-    ttl:
-      default: 90
-      selector:
-        number:
-          min: 1
-          max: 180
-          unit_of_measurement: "s"
-    choices:
-      selector:
-        object:
+    advanced_options:
+      collapsed: true
+      fields:
+        whisper: *toggle
+        silent_acknowledgement: *toggle
+        ttl:
+          default: 90
+          selector:
+            number:
+              min: 1
+              max: 180
+              unit_of_measurement: "s"
+        choices:
+          selector:
+            object:
 ask_question:
   fields:
     config_entry_id:
@@ -57,32 +122,7 @@ ask_question:
     choices:
       selector:
         object:
-    require_on:
-      selector:
-        entity:
-    cancel_on_playback:
-      selector:
-        entity:
-          domain: media_player
-    cancel_on_title_change:
-      default: false
-      selector:
-        boolean:
-    whisper:
-      default: false
-      selector:
-        boolean:
-    silent_acknowledgement:
-      default: false
-      selector:
-        boolean:
-    timeout:
-      default: 35
-      selector:
-        number:
-          min: 1
-          max: 90
-          unit_of_measurement: "s"
+    advanced_options: *question_options
 ask_spoken_choice:
   fields:
     config_entry_id:
@@ -104,28 +144,19 @@ ask_spoken_choice:
       required: true
       selector:
         object:
-    read_options:
-      default: true
-      selector:
-        boolean:
-    dialogue:
-      selector:
-        object:
-    silent_acknowledgement:
-      default: false
-      selector:
-        boolean:
-    whisper:
-      default: false
-      selector:
-        boolean:
-    timeout:
-      default: 35
-      selector:
-        number:
-          min: 1
-          max: 90
-          unit_of_measurement: "s"
+    advanced_options:
+      collapsed: true
+      fields:
+        read_options:
+          default: true
+          selector:
+            boolean:
+        dialogue:
+          selector:
+            object:
+        silent_acknowledgement: *toggle
+        whisper: *toggle
+        timeout: *time_to_answer
 ask_confirmed_answer:
   fields:
     config_entry_id:
@@ -150,25 +181,22 @@ ask_confirmed_answer:
     options:
       selector:
         object:
-    whisper:
-      default: false
-      selector:
-        boolean:
-    silent_acknowledgement:
-      default: false
-      selector:
-        boolean:
-    quiet_entities:
-      selector:
-        entity:
-          multiple: true
-    timeout:
-      default: 45
-      selector:
-        number:
-          min: 1
-          max: 90
-          unit_of_measurement: "s"
+    advanced_options:
+      collapsed: true
+      fields:
+        whisper: *toggle
+        silent_acknowledgement: *toggle
+        quiet_entities:
+          selector:
+            entity:
+              multiple: true
+        timeout:
+          default: 45
+          selector:
+            number:
+              min: 1
+              max: 90
+              unit_of_measurement: "s"
 speak_follow_up:
   fields:
     config_entry_id:

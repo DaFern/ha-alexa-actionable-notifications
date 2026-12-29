@@ -9,7 +9,7 @@ app** and **English Alexa interaction model**. Host the skill on Home
 Assistant OS, or use the same skill code on AWS Lambda. Each household creates
 its own development skill in the Alexa Developer Console.
 
-**App 0.1.9 and integration 0.1.6 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
+**App 0.1.9 and integration 0.1.7 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
 tests. Verify the model build and an Echo conversation for your locale.
 Version 0.1.0 accepts UK English only. The five-locale guide and handler
 must be used together for other English locales.
@@ -66,13 +66,54 @@ region separately when linking. Both hosts require Alexa account linking.
 In the app, follow step 7 to enable the skill, link your account, choose
 an Echo and tap **Send test**.
 
+## Ask a question in the visual editor
+
+With integration 0.1.7, you can add a question anywhere in an automation
+or script. No text helper, event ID, response variable or template is needed.
+
+1. Open **Settings → Automations & scenes**. Open an automation or create
+   one and choose when to ask, such as when a door opens.
+2. Under **Then do**, select **Add action → Alexa Actionable Notifications**.
+3. Choose **Ask a Yes or No question**. Select your **Alexa skill** and
+   **Speaker**, then enter a **Question**, such as “Would you like the
+   kitchen lights on?”
+4. Tick **If they say Yes** and select **Add action → Light → Turn on**.
+   Choose your lights. Add more actions here if needed. Leave **If they
+   say No** empty to do nothing on a refusal.
+5. Optionally set **If nobody answers**. Open **Advanced options** to
+   whisper, skip the closing reply, change the 35-second wait or cancel
+   when playback starts or a switch turns off.
+6. Save. To test just the question, use its **Run action** menu. The
+   selected actions really run; try a notification first.
+
+For **Ask a multiple-choice question**, enter a question like “What would
+you like to drink?” Under **Answers**, add a **Spoken answer** such as
+“Tea” and choose actions under **If they choose this answer**. Save the
+answer and repeat for “Coffee”. Alexa reads the list for you. Use one to
+five distinct names; avoid numbers, positions like “first”, yes, no, stop
+and cancel. The actions stay in Home Assistant.
+
+Only the matching list runs, then the automation continues. **If nobody
+answers** is for a timeout after the skill opens. A spoken “stop” or
+“cancel”, an invalid reply, a cancelled question or a launch failure
+doesn't select a list. Busy speakers and launch errors can fail the step.
+Time to answer includes any wait for the speaker and skill startup; it
+doesn't extend Alexa's own listening window.
+
+For a custom closing message, select **Skip Alexa’s confirmation** and add
+**Speak after a question** to the appropriate answer. For complex templates,
+call a saved script from the answer: Home Assistant can render templates
+inside action fields before the question is asked.
+
+## Questions that return data
+
 For the script examples below, in **Developer Tools → Actions**, select
 **Alexa Actionable Notifications: Ask and wait for a choice**. Select the
 integration and the speaker. Use YAML mode to copy the generated
 `config_entry_id` and `alexa_device` into the examples. Replace both
 example values throughout.
 
-## Try a question
+### Wait for a spoken choice
 
 Run this in a script. Say “a cuppa” or “coffee”. Inspect the `drink` variable
 in the trace. The action listens before launching the skill and waits for a
@@ -142,7 +183,7 @@ sequence:
       whisper: true
 ```
 
-All four question actions accept `silent_acknowledgement` (default `false`).
+All six question actions accept `silent_acknowledgement` (default `false`).
 It needs app 0.1.8 or the corresponding Lambda code; older hosts still
 acknowledge answers. It suppresses only the closing line after a delivered
 answer, including a final yes or no. Quiet v3 dialogues stay quiet. The

@@ -12,74 +12,127 @@
     "abort": {"single_instance_allowed": "This integration is already configured."}
   },
   "services": {
+    "ask_yes_no": {
+      "name": "Ask a Yes or No question",
+      "description": "Ask Alexa a question and choose what happens for each reply. Leave an answer empty to do nothing.",
+      "sections": {
+        "advanced_options": {"name": "Advanced options", "description": "Change how Alexa speaks, how long to wait or when to cancel."}
+      },
+      "fields": {
+        "config_entry_id": {"name": "Alexa skill", "description": "Choose the skill you connected to Home Assistant."},
+        "alexa_device": {"name": "Speaker", "description": "Which Echo should ask the question?"},
+        "text": {"name": "Question", "description": "What should Alexa ask? For example, “Would you like the kitchen lights on?”"},
+        "on_yes": {"name": "If they say Yes", "description": "Choose what to do when someone says yes."},
+        "on_no": {"name": "If they say No", "description": "Run these actions only for a spoken no. Silence does not count."},
+        "on_timeout": {"name": "If nobody answers", "description": "Choose what to do if the question times out. Saying “stop” or “cancel” skips these actions."},
+        "whisper": {"name": "Whisper", "description": "Have Alexa whisper the question and replies."},
+        "silent_acknowledgement": {"name": "Skip Alexa’s confirmation", "description": "Skip the closing reply, such as “Okay”, after an answer. Requires app 0.1.8 or later or the matching Lambda code."},
+        "timeout": {"name": "Time to answer", "description": "How long Home Assistant waits, including time to start the skill. Alexa may stop listening sooner."},
+        "require_on": {"name": "Only continue while on", "description": "Ask only if this switch or sensor is on. Stop waiting if it turns off."},
+        "cancel_on_playback": {"name": "Cancel if media plays", "description": "Skip the question if this player is playing, or stop waiting if playback starts."},
+        "cancel_on_title_change": {"name": "Cancel if the title changes", "description": "Stop waiting if the Echo reports a different media title."}
+      }
+    },
+    "ask_multiple_choice": {
+      "name": "Ask a multiple-choice question",
+      "description": "Alexa reads your question and the answers aloud. Choose what to do for each answer.",
+      "sections": {
+        "advanced_options": {"name": "Advanced options", "description": "Change how Alexa speaks, how long to wait or when to cancel."}
+      },
+      "fields": {
+        "config_entry_id": {"name": "Alexa skill", "description": "Choose the skill you connected to Home Assistant."},
+        "alexa_device": {"name": "Speaker", "description": "Which Echo should ask the question?"},
+        "text": {"name": "Question", "description": "For example, “What would you like to drink?” Alexa adds the answers for you."},
+        "answers": {"name": "Answers", "description": "Add one to five different answers, such as Tea and Coffee. For each, enter what someone can say and add the actions to run. Avoid yes, no, stop, cancel and numbers."},
+        "on_timeout": {"name": "If nobody answers", "description": "Choose what to do if the question times out. Saying “stop” or “cancel” skips these actions."},
+        "whisper": {"name": "Whisper", "description": "Have Alexa whisper the question and replies."},
+        "silent_acknowledgement": {"name": "Skip Alexa’s confirmation", "description": "Skip the closing reply after a choice. Requires app 0.1.8 or later or the matching Lambda code."},
+        "timeout": {"name": "Time to answer", "description": "How long Home Assistant waits, including time to start the skill. Alexa may stop listening sooner."},
+        "require_on": {"name": "Only continue while on", "description": "Ask only if this switch or sensor is on. Stop waiting if it turns off."},
+        "cancel_on_playback": {"name": "Cancel if media plays", "description": "Skip the question if this player is playing, or stop waiting if playback starts."},
+        "cancel_on_title_change": {"name": "Cancel if the title changes", "description": "Stop waiting if the Echo reports a different media title."}
+      }
+    },
     "speak_follow_up": {
       "name": "Speak after a question",
-      "description": "Wait out the Echo’s five-second cooldown, then submit a short message through Alexa Media Player.",
+      "description": "Say a short message on the same Echo. Home Assistant waits until five seconds have passed since the answer.",
       "fields": {
-        "config_entry_id": {"name": "Notification integration", "description": "Choose the configured skill."},
-        "alexa_device": {"name": "Echo", "description": "Use the same speaker as the question."},
-        "text": {"name": "Message", "description": "Plain text, up to 250 characters."},
+        "config_entry_id": {"name": "Alexa skill", "description": "Choose the skill you connected to Home Assistant."},
+        "alexa_device": {"name": "Speaker", "description": "Choose the Echo that asked the question."},
+        "text": {"name": "Message", "description": "What should Alexa say? Use up to 250 characters of plain text."},
         "whisper": {"name": "Whisper", "description": "Whisper this message."}
       }
     },
     "send_actionable_notification": {
       "name": "Send a question",
-      "description": "Submit a question and listen for its alexa_actionable_notification event.",
+      "description": "Send a question without waiting. Handle the reply separately using the alexa_actionable_notification event.",
+      "sections": {
+        "advanced_options": {"name": "Advanced options", "description": "Change how Alexa speaks, when the question expires or which books to offer."}
+      },
       "fields": {
-        "config_entry_id": {"name": "Notification integration", "description": "Choose the configured skill."},
-        "alexa_device": {"name": "Echo", "description": "Speaker for the conversation."},
-        "text": {"name": "Question", "description": "The plain text Alexa should say."},
-        "event_id": {"name": "Event ID", "description": "Use a different ID for every question."},
-        "whisper": {"name": "Whisper", "description": "Whisper the question, reprompts and acknowledgements."},
-        "silent_acknowledgement": {"name": "Silent acknowledgement", "description": "Skip the closing line after a delivered answer. Requires the updated skill."},
-        "ttl": {"name": "Lifetime", "description": "Seconds before the offer expires."},
-        "choices": {"name": "Legacy book titles", "description": "One to five titles. Requires an event ID of cb followed by 16 lowercase hexadecimal digits."}
+        "config_entry_id": {"name": "Alexa skill", "description": "Choose the skill you connected to Home Assistant."},
+        "alexa_device": {"name": "Speaker", "description": "Which Echo should ask the question?"},
+        "text": {"name": "Question", "description": "Enter what Alexa should ask."},
+        "event_id": {"name": "Event ID", "description": "Give each question a unique ID so your other automation can recognise the reply."},
+        "whisper": {"name": "Whisper", "description": "Have Alexa whisper the question and replies."},
+        "silent_acknowledgement": {"name": "Skip Alexa’s confirmation", "description": "Skip the closing reply after an answer. Requires the updated skill."},
+        "ttl": {"name": "Time before expiry", "description": "How long the skill has to open and answer the question."},
+        "choices": {"name": "Book titles (legacy)", "description": "Offer one to five books. The event ID must start with cb followed by 16 characters using only 0–9 and a–f."}
       }
     },
     "ask_question": {
       "name": "Ask and wait for an answer",
-      "description": "Wait for yes or no, or for one of the supplied titles. Only an answered result contains a decision.",
+      "description": "Save a yes, no or book choice in a response variable. To add actions directly, use Ask a Yes or No question or Ask a multiple-choice question.",
+      "sections": {
+        "advanced_options": {"name": "Advanced options", "description": "Change how Alexa speaks, how long to wait or when to cancel."}
+      },
       "fields": {
-        "config_entry_id": {"name": "Notification integration", "description": "Choose the configured skill."},
-        "alexa_device": {"name": "Echo", "description": "Speaker for the question."},
-        "text": {"name": "Question", "description": "The plain text Alexa should say."},
-        "choices": {"name": "Titles", "description": "One to five distinct titles. Omit for yes or no."},
-        "require_on": {"name": "Required switch", "description": "Cancel unless this entity stays on."},
-        "cancel_on_playback": {"name": "Playback guard", "description": "Cancel if this player is playing or starts playing."},
-        "cancel_on_title_change": {"name": "Watch Echo title", "description": "Cancel if the Echo's media title changes."},
-        "whisper": {"name": "Whisper", "description": "Whisper the question and replies."},
-        "silent_acknowledgement": {"name": "Silent acknowledgement", "description": "Skip the closing line after a delivered answer. Requires the updated skill."},
-        "timeout": {"name": "Timeout", "description": "Maximum seconds to wait, including launch."}
+        "config_entry_id": {"name": "Alexa skill", "description": "Choose the skill you connected to Home Assistant."},
+        "alexa_device": {"name": "Speaker", "description": "Which Echo should ask the question?"},
+        "text": {"name": "Question", "description": "Enter what Alexa should ask for a yes or no answer."},
+        "choices": {"name": "Book titles", "description": "Leave empty for yes or no. Add one to five different titles to have Alexa ask “Which book?” instead."},
+        "require_on": {"name": "Only continue while on", "description": "Ask only if this switch or sensor is on. Stop waiting if it turns off."},
+        "cancel_on_playback": {"name": "Cancel if media plays", "description": "Skip the question if this player is playing, or stop waiting if playback starts."},
+        "cancel_on_title_change": {"name": "Cancel if the title changes", "description": "Stop waiting if the Echo reports a different media title."},
+        "whisper": {"name": "Whisper", "description": "Have Alexa whisper the question and replies."},
+        "silent_acknowledgement": {"name": "Skip Alexa’s confirmation", "description": "Skip the closing reply after an answer. Requires the updated skill."},
+        "timeout": {"name": "Time to answer", "description": "How long Home Assistant waits, including time to start the skill. Alexa may stop listening sooner."}
       }
     },
     "ask_confirmed_answer": {
       "name": "Ask and confirm an answer",
-      "description": "Read the answer back in the same Echo session. Only yes returns the value.",
+      "description": "Have Alexa repeat a number or choice. Save the answer only after someone confirms it by saying yes.",
+      "sections": {
+        "advanced_options": {"name": "Advanced options", "description": "Change how Alexa speaks or how long to wait."}
+      },
       "fields": {
-        "config_entry_id": {"name": "Notification integration", "description": "Choose the configured skill."},
-        "alexa_device": {"name": "Echo", "description": "Speaker for both questions."},
+        "config_entry_id": {"name": "Alexa skill", "description": "Choose the skill you connected to Home Assistant."},
+        "alexa_device": {"name": "Speaker", "description": "Which Echo should ask both questions?"},
         "text": {"name": "Question", "description": "Ask for a positive number or name the available options."},
-        "confirmation": {"name": "Read-back", "description": "Include {answer} once and ask a yes or no question."},
-        "options": {"name": "Options", "description": "One to five objects with id, label and optional synonyms. Omit for a number."},
+        "confirmation": {"name": "Confirmation question", "description": "Use the answer once, for example: Did you say {answer}?"},
+        "options": {"name": "Choices", "description": "Leave empty for a number. For a choice, supply one to five answers with an id, a label and optional synonyms."},
         "whisper": {"name": "Always whisper", "description": "Whisper throughout the conversation."},
-        "silent_acknowledgement": {"name": "Silent acknowledgement", "description": "Keep the read-back but skip the closing line after yes or no. Requires the updated skill."},
-        "quiet_entities": {"name": "Quiet hours", "description": "Whisper if any selected entity is on. Checked again before read-back."},
-        "timeout": {"name": "Timeout per turn", "description": "Maximum seconds per answer, including launch on the first turn."}
+        "silent_acknowledgement": {"name": "Skip Alexa’s closing reply", "description": "Alexa still asks for confirmation but skips the reply after yes or no. Requires the updated skill."},
+        "quiet_entities": {"name": "Whisper when on", "description": "Alexa whispers if any of these switches or sensors is on. Checked again before asking for confirmation."},
+        "timeout": {"name": "Time for each answer", "description": "How long to wait for each reply. The first wait includes time to start the skill."}
       }
     },
     "ask_spoken_choice": {
       "name": "Ask and wait for a choice",
-      "description": "Return the selected option or a non-answer status to the calling script.",
+      "description": "Save a choice in a response variable. To add actions directly, use Ask a multiple-choice question.",
+      "sections": {
+        "advanced_options": {"name": "Advanced options", "description": "Change how Alexa reads the choices, handles unclear replies or waits for an answer."}
+      },
       "fields": {
-        "config_entry_id": {"name": "Notification integration", "description": "Choose the configured skill."},
-        "alexa_device": {"name": "Echo", "description": "Speaker for the conversation."},
-        "text": {"name": "Question", "description": "The plain text Alexa should say."},
-        "options": {"name": "Options", "description": "List of one to five objects with id, label and optional synonyms."},
-        "read_options": {"name": "Read options", "description": "Add the labels to the question. Turn off for dialogue."},
-        "dialogue": {"name": "Dialogue rules", "description": "Set reprompt, yes, no, unsure and retry_only to use a custom clarification."},
-        "whisper": {"name": "Whisper", "description": "Whisper all spoken parts of this exchange."},
-        "silent_acknowledgement": {"name": "Silent acknowledgement", "description": "Skip the closing line after a delivered answer. Requires the updated skill."},
-        "timeout": {"name": "Timeout", "description": "Maximum seconds to wait, including launch."}
+        "config_entry_id": {"name": "Alexa skill", "description": "Choose the skill you connected to Home Assistant."},
+        "alexa_device": {"name": "Speaker", "description": "Which Echo should ask the question?"},
+        "text": {"name": "Question", "description": "Enter what Alexa should ask."},
+        "options": {"name": "Choices", "description": "Supply one to five answers. Give each an id for your script, a label for Alexa to say and optional synonyms."},
+        "read_options": {"name": "Read choices aloud", "description": "Turn off if your question already lists the choices or you use a clarification question."},
+        "dialogue": {"name": "Clarification question", "description": "If an answer is unclear, ask again in your own words. Set reprompt, yes, no, unsure and retry_only as shown in the guide."},
+        "whisper": {"name": "Whisper", "description": "Have Alexa whisper the question and replies."},
+        "silent_acknowledgement": {"name": "Skip Alexa’s confirmation", "description": "Skip the closing reply after a choice. Requires the updated skill."},
+        "timeout": {"name": "Time to answer", "description": "How long Home Assistant waits, including time to start the skill. Alexa may stop listening sooner."}
       }
     },
     "claim_actionable_offer": {"name": "Claim one offer (skill only)", "description": "Bind a pending offer to one authenticated Alexa session."},

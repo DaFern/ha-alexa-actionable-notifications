@@ -1,4 +1,4 @@
-"""Generic listen-before-launch spoken choices; no reminder/device actions."""
+"""Listen before launch and correlate each question with its own reply."""
 
 import asyncio
 import math
@@ -16,6 +16,7 @@ from .bridge.actionable_offers import (
 )
 from .const import DOMAIN
 from .services_transport import async_send_offer, registry
+from .services_visual import ASK_MULTIPLE_CHOICE, ASK_YES_NO, async_setup_visual_services
 from .bridge.spoken_choice_contract import ChoiceError, make_packet, match_event
 
 PENDING = f"{DOMAIN}_spoken_choice_pending"
@@ -42,12 +43,15 @@ def cancel_pending(hass, entry_id=None):
 
 @callback
 def async_setup_spoken_services(hass):
-    async def ask(call):
+    async def ask(call, *, visual_options=None):
         entry = service.async_get_config_entry(hass, DOMAIN, call.data[ATTR_CONFIG_ENTRY_ID])
         target = call.data["alexa_device"]
         event_id = "cb" + secrets.token_hex(8)
         confirmed = call.service == "ask_confirmed_answer"
-        question = call.service == "ask_question"
+        visual = call.service in (ASK_YES_NO, ASK_MULTIPLE_CHOICE)
+        question = call.service in ("ask_question", ASK_YES_NO)
+        options = visual_options if visual else call.data.get("options")
+        read_options = visual_options is not None or call.data.get("read_options", False)
         choices = call.data.get("choices")
         required = call.data.get("require_on")
         player = call.data.get("cancel_on_playback")
@@ -57,12 +61,13 @@ def async_setup_spoken_services(hass):
                 if question:
                     packet = question_packet(call.data["text"], event_id, choices)
                 else:
-                    packet = make_packet(call.data["text"], event_id, call.data["options"],
-                                         read_options=call.data["read_options"],
+                    packet = make_packet(call.data["text"], event_id, options,
+                                         read_options=read_options,
                                          dialogue=call.data.get("dialogue"))
             except (ChoiceError, OfferError) as err:
                 raise ServiceValidationError(str(err)) from None
         dialogue = not confirmed and not question and packet.get("v") == 3
+        bound_choice = dialogue or visual_options is not None
         pending = hass.data.setdefault(PENDING, {})
         key = (entry.entry_id, target)
         # No await before this check/insert: parallel speakers work, same key is busy.
@@ -71,6 +76,12 @@ def async_setup_spoken_services(hass):
         future = asyncio.get_running_loop().create_future()
         pending[key] = future
         owned = {}
+
+        def published(token):
+            owned["offer_id"] = token
+            if visual:
+                # Distinguish a listening session from a launch that never arrived.
+                owned["offer"] = registry(hass).offers[token]
 
         def accept_choice(data):
             token = owned.get("offer_id")
@@ -88,9 +99,10 @@ def async_setup_spoken_services(hass):
                 future.set_result({"status": "cancelled", "reason": reason, "event_id": event_id})
 
         def on_reply(event):
-            if dialogue:
+            if bound_choice:
                 # Only the bound offer's authenticated completion can decide a turn.
-                if event.get("target") == target:
+                # v2 has no target field; the callback belongs to this offer only.
+                if not dialogue or event.get("target") == target:
                     accept_choice(event)
                 return
             if future.done() or event["event_id"] != event_id:
@@ -146,11 +158,11 @@ def async_setup_spoken_services(hass):
         flow = Confirmation(call.data["confirmation"], quiet, restart_timer, deliver) if confirmed else None
         unsubs = []
         try:
-            if not confirmed and not question and not dialogue:
+            if not confirmed and not question and not bound_choice:
                 unsubs.append(hass.bus.async_listen("alexa_actionable_notification", on_answer))
             unsubs.append(hass.bus.async_listen(PRIVATE_PUBLISHED, on_offer))
             unsubs.append(hass.bus.async_listen("state_changed", on_state))
-            if question:
+            if question or visual:
                 speaker = hass.states.get(target)
                 if speaker is None or speaker.state in {"unknown", "unavailable"}:
                     cancel("speaker_unavailable")
@@ -164,17 +176,23 @@ def async_setup_spoken_services(hass):
             async with timer:
                 await async_send_offer(
                     hass, entry, text=call.data["text"], event_id=event_id,
-                    choices=choices, on_reply=on_reply if question or dialogue else None,
-                    alexa_device=target, options=call.data.get("options"),
-                    read_options=call.data.get("read_options", False),
+                    choices=choices, on_reply=on_reply if question or bound_choice else None,
+                    alexa_device=target, options=options, read_options=read_options,
                     dialogue=call.data.get("dialogue"), whisper=call.data["whisper"], confirmation=flow,
                     silent_acknowledgement=call.data.get("silent_acknowledgement", False),
                     cancelled=future,
-                    ttl=seconds if confirmed or question else seconds + 10, context=call.context,
-                    on_publish=lambda token: owned.update(offer_id=token),
+                    ttl=seconds if confirmed or question or visual else seconds + 10, context=call.context,
+                    on_publish=published,
                 )
                 return await future
         except TimeoutError:
+            if visual:
+                if not timer.expired():
+                    return {"status": "launch_failed", "event_id": event_id}
+                if future.done() and not future.cancelled():
+                    return future.result()
+                if "offer" not in owned or owned["offer"].phase != "claimed":
+                    return {"status": "cancelled", "reason": "not_listening"}
             return {"status": "timeout", "event_id": event_id}
         except asyncio.CancelledError:
             raise
@@ -183,7 +201,7 @@ def async_setup_spoken_services(hass):
         except Exception:
             # A playback change or reply may have won while launch was in flight.
             if future.done() and not future.cancelled() and (
-                    question or dialogue or future.result().get("status") == "cancelled"):
+                    question or bound_choice or future.result().get("status") == "cancelled"):
                 return future.result()
             return {"status": "launch_failed", "event_id": event_id}
         finally:
@@ -207,15 +225,19 @@ def async_setup_spoken_services(hass):
         probatio.Required("label"): cv.string,
         probatio.Optional("synonyms"): [cv.string],
     }]
+    guarded = {
+        **common,
+        probatio.Optional("require_on"): cv.entity_id,
+        probatio.Optional("cancel_on_playback"): cv.entity_id,
+        probatio.Optional("cancel_on_title_change", default=False): cv.boolean,
+        probatio.Optional("timeout", default=35): finite_timeout,
+    }
+    async_setup_visual_services(hass, ask, guarded)
     service.async_register_admin_service(
         hass, DOMAIN, "ask_question", ask,
         schema=probatio.Schema({
-            **common,
+            **guarded,
             probatio.Optional("choices"): probatio.All([cv.string], probatio.Length(min=1, max=5)),
-            probatio.Optional("require_on"): cv.entity_id,
-            probatio.Optional("cancel_on_playback"): cv.entity_id,
-            probatio.Optional("cancel_on_title_change", default=False): cv.boolean,
-            probatio.Optional("timeout", default=35): finite_timeout,
         }),
         supports_response=SupportsResponse.ONLY,
     )
