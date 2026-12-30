@@ -209,7 +209,8 @@ function showExpiry() {
 
 function closeAmazon() {
   el("amazonMode").disabled = false;
-  el("amazonMode").value = "read";
+  el("amazonMode").value = "auto";
+  el("amazonManage").open = false;
   el("amazonMode").onchange();
   amazonTicket = undefined;
   el("amazonSignIn").removeAttribute("href");
@@ -316,7 +317,23 @@ function buildReport(settings) {
     state.pending && state.status === "unverified" ? "Model update · Check rebuild" :
     state.confirmed === "manual" && !state.automatic ? "Manually confirmed" : names[state.status];
   el("buildState").textContent = `${label} · Model v${state.version} · ${state.locale || "Choose language"}`;
-  el("buildPanel").classList.toggle("warn", state.pending);
+  const checks = state.recognition;
+  const imports = {
+    tracking: "Import in progress. Tracking automatically.",
+    unknown: "Import status unavailable. Check Amazon Build History before retrying.",
+    failed: "Import or language update unsuccessful. Review Amazon Build History.",
+    package_only: "Package imported. Amazon omitted the language result.",
+    imported: `Amazon imported the ${state.locale} model.`,
+  };
+  el("importProgress").hidden = !state.automatic || !imports[state.import_result];
+  el("importProgress").textContent = imports[state.import_result] || "";
+  el("recognition").hidden = !checks;
+  el("recognition").textContent = !checks ? "" : checks.error ?
+    `Phrase checks: ${checks.error}. Try Check now later.` :
+    `Phrase checks: ${checks.passed}/${checks.total} passed` +
+      (checks.failed.length ? ` · Review: ${checks.failed.join(", ")}` : " · All sample phrases recognised.");
+  el("buildPanel").classList.toggle("warn", !!(state.pending || checks?.failed?.length ||
+    ["failed", "unknown"].includes(state.import_result)));
   el("buildEvidence").hidden = !modelOnly;
   el("buildEvidence").textContent = evidence;
   el("buildDiagnostics").hidden = !modelOnly;
@@ -348,7 +365,9 @@ function buildReport(settings) {
     !secure ? "Not connected · Open Home Assistant over HTTPS to connect." : "Not connected · Optional";
   el("amazonConnect").hidden = !!state.automatic;
   const modes = {read: "Read only", ask: "Ask before updating", auto: "Automatic"};
-  if (state.automatic) el("amazonStatus").textContent += ` · ${modes[state.mode] || modes.read} · Disconnect to change mode.`;
+  el("amazonHeading").textContent = state.automatic ? "Alexa skill health" : "Automatic Amazon verification";
+  el("amazonManage").hidden = !state.automatic;
+  if (state.automatic) el("amazonStatus").textContent += ` · ${modes[state.mode] || modes.read}`;
   el("amazonUpdate").hidden = !state.offer;
   el("amazonUpdate").disabled = !secure;
   if (state.offer && !secure) el("amazonStatus").textContent += " Open over HTTPS to approve.";
@@ -618,10 +637,17 @@ async function start() {
   for (const [code, label] of Object.entries(app.locales))
     el("locale").add(new Option(`${label} · ${code}`, code));
   if (app.model_status?.locale) el("locale").value = app.model_status.locale;
+  block("profileFields", "Security Profile Name", "Actionable Notifications");
+  block("profileFields", "Security Profile Description", "Check and update my development skill");
   block("amazonPrivacy", "Consent Privacy Notice URL", el("privacyLink").href);
   if (app.model_status?.return_url) block("amazonReturn", "Allowed Return URLs", app.model_status.return_url);
   el("amazonMode").onchange = () => {
     const mode = el("amazonMode").value;
+    el("amazonSave").textContent = {
+      auto: "Connect and enable automatic updates",
+      ask: "Connect and ask before updates",
+      read: "Connect with read-only access",
+    }[mode];
     el("amazonWrite").hidden = mode === "read";
     el("amazonScope").textContent = {
       read: "Only check the development model and notify me.",
@@ -631,6 +657,7 @@ async function start() {
   };
   el("amazonUpdate").onclick = () => modelAction("update");
   el("amazonConnect").onclick = () => {
+    el("amazonMode").onchange();
     el("amazonConnect").hidden = true;
     el("amazonProfile").open = true;
     el("amazonGuide").hidden = false;

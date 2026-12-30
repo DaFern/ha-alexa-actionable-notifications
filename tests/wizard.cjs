@@ -159,7 +159,9 @@ test("guided mobile Amazon connection, check and disconnect", async t => {
   assert.equal(await page.$eval("#amazonPrivacy pre", e => e.textContent),
     "https://github.com/DaFern/ha-alexa-actionable-notifications/blob/main/PRIVACY.md");
   assert.equal(await page.$eval("#amazonReturn pre", e => e.textContent), state.return_url);
-  assert.equal(await page.$$eval("#amazonProfile button", buttons => buttons.length), 2);
+  assert.equal(await page.$$eval("#amazonProfile button", buttons => buttons.length), 4);
+  assert.equal(await page.$eval("#amazonMode", e => e.value), "auto");
+  assert.match(await page.$eval("#amazonSave", e => e.textContent), /enable automatic updates/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.type("#amazonClient", "amzn1.application-oa2-client.test");
   await page.click("#amazonBegin");
@@ -180,6 +182,7 @@ test("guided mobile Amazon connection, check and disconnect", async t => {
   await page.click("#buildCheck");
   await page.waitForFunction(() => document.querySelector("#buildFeedback").textContent.includes("queued"));
   page.once("dialog", dialog => dialog.accept());
+  await page.click("#amazonManage summary");
   await page.click("#amazonDisconnect");
   await page.waitForSelector("#amazonConnect", {visible: true});
   assert.deepEqual(calls, [["begin", "initial", undefined], ["finish", "initial", "test"],
@@ -219,7 +222,8 @@ test("manual check shows progress, safe failure, countdown and successful retry"
 test("a matching model stays connected without claiming build success", async t => {
   const state = {locale: "en-GB", version: 1, status: "unverified", automatic: true, mode: "auto",
     checked: new Date().toISOString(), access: true, matches: true, manual_revision: "exact",
-    detail: "Full: manifest only", warning: ""};
+    detail: "Full: manifest only", warning: "", recognition: {passed: 6, total: 6, failed: []},
+    import_result: "package_only"};
   const calls = [];
   const page = await open(t, {
     "/settings.json": {...settings, configured: true, model_status: state},
@@ -233,6 +237,8 @@ test("a matching model stays connected without claiming build success", async t 
   assert.match(await page.$eval("#amazonStatus", e => e.textContent), /Connected to Amazon/);
   assert.match(await page.$eval("#buildState", e => e.textContent), /Interaction model up to date/);
   assert.match(await page.$eval("#buildEvidence", e => e.textContent), /Build status unavailable/);
+  assert.match(await page.$eval("#recognition", e => e.textContent), /6\/6 passed/);
+  assert.match(await page.$eval("#importProgress", e => e.textContent), /omitted the language/);
   assert.equal(await page.$eval("#buildDiagnostics", e => e.open), false);
   page.once("dialog", dialog => dialog.dismiss());
   await page.click("#confirmRevision");
@@ -245,7 +251,7 @@ test("a matching model stays connected without claiming build success", async t 
   assert.equal(await page.$eval("#amazonDisconnect", e => e.hidden), false);
 });
 
-test("write modes are opt-in and model replacement requires confirmation", async t => {
+test("automatic is preselected and ask mode requires replacement confirmation", async t => {
   const state = {locale: "en-GB", version: 1, status: "rebuild", automatic: false,
     return_url: "https://example.org/return"};
   const calls = [];
@@ -263,9 +269,10 @@ test("write modes are opt-in and model replacement requires confirmation", async
   });
   await page.waitForSelector("#amazonConnect", {visible: true});
   await page.click("#amazonConnect");
-  assert.equal(await page.$eval("#amazonMode", e => e.value), "read");
-  await page.select("#amazonMode", "auto");
+  assert.equal(await page.$eval("#amazonMode", e => e.value), "auto");
   await page.waitForSelector("#amazonWrite", {visible: true});
+  await page.select("#amazonMode", "read");
+  await page.waitForSelector("#amazonWrite", {hidden: true});
   await page.select("#amazonMode", "ask");
   await page.type("#amazonClient", "amzn1.application-oa2-client.fixture");
   await page.click("#amazonBegin");

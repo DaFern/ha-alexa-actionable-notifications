@@ -68,6 +68,30 @@ def edit(package, locale, model, matches):
     return output.getvalue()
 
 
+def import_status(token, path, skill, locale):
+    if not re.fullmatch(r"/v1/skills/imports/[a-zA-Z0-9_:-][a-zA-Z0-9_.:-]*", path):
+        raise ValueError("Invalid import location")
+    result = json.loads(exchange(HOST, "GET", path, 200, {"Authorization": "Bearer " + token})[0])
+    status = result["status"]
+    if status == "IN_PROGRESS":
+        return "tracking"
+    if status in ("FAILED", "ROLLBACK_FAILED", "ROLLBACK_SUCCEEDED", "SKIPPED"):
+        return "failed"
+    details = result.get("skill", {})
+    if status != "SUCCEEDED" or details.get("skillId", skill) != skill:
+        raise ValueError("Unexpected import response")
+    names = {f"interactionModels.{locale}", f"interactionModels.{locale.replace('-', '_')}",
+             f"interactionModels/custom/{locale}.json"}
+    rows = [r for r in details.get("resources", []) if r.get("name") in names]
+    if not rows:
+        return "package_only"
+    if len(rows) != 1:
+        raise ValueError("Ambiguous locale result")
+    if rows[0].get("status") == "IN_PROGRESS":
+        return "tracking"
+    return "imported" if rows[0].get("status") == "SUCCEEDED" and not rows[0].get("errors") else "failed"
+
+
 def update(token, skill, locale, model, directory, matches, reserve):
     if not re.fullmatch(r"amzn1\.ask\.skill\.[\w-]+", skill) or not re.fullmatch("en-[A-Z]{2}", locale):
         raise ValueError("Invalid target")
@@ -80,6 +104,9 @@ def update(token, skill, locale, model, directory, matches, reserve):
         status = location.removeprefix("https://" + HOST)
         if not re.fullmatch(base + kind + r"/[a-zA-Z0-9_.:-]+", status):
             raise ValueError("Invalid job location")
+        if kind == "imports":
+            reserve(status)
+            return
         for _ in range(30):
             result = json.loads(exchange(HOST, "GET", status, 200, headers)[0])
             if result["status"] == "SUCCEEDED":

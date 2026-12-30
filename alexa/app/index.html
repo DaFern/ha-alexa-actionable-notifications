@@ -15,10 +15,12 @@
   </header>
   <aside id="buildPanel" hidden>
     <strong id="buildState" role="status"></strong>
+    <div id="recognition" hidden></div>
+    <div id="importProgress" hidden></div>
     <div id="buildEvidence" hidden></div>
     <div id="buildDetail"></div>
     <details id="buildDiagnostics" hidden>
-      <summary>Amazon status details</summary>
+      <summary>Advanced diagnostics</summary>
       <small id="buildTechnical"></small>
     </details>
     <div id="connectedConfirm" hidden>
@@ -38,14 +40,15 @@
       <button id="buildAck" hidden>I’ve confirmed a successful build</button>
     </details>
     <div class="requirement" id="amazonPanel" hidden>
-      <h2>Automatic Amazon verification</h2>
+      <h2 id="amazonHeading">Automatic Amazon verification</h2>
       <p id="amazonStatus" role="status"></p>
       <p class="note" id="amazonLocal" hidden>At home on HTTP? Open your external HTTPS Home Assistant address in Chrome, then open this app’s web UI there. Use HTTPS to connect or approve updates. You can return to the Companion app for status and checks.</p>
       <details id="amazonProfile">
         <summary>Amazon security profile · Both URLs</summary>
         <p>Open the <a href="https://developer.amazon.com/loginwithamazon/console/site/lwa/overview.html" target="_blank" rel="noopener noreferrer">Login with Amazon console ↗</a> as the skill owner. Create a separate profile for updates or open your existing one.</p>
         <h3>1 · General</h3>
-        <p>Suggested name: <b>Actionable Notifications</b>. Description: <b>Check and update my development skill</b>. The logo is optional.</p>
+        <div id="profileFields"></div>
+        <small>The logo is optional.</small>
         <p>Read the <a id="privacyLink" href="https://github.com/DaFern/ha-alexa-actionable-notifications/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">privacy notice ↗</a>. If it describes your installation, copy its address below into the required field and save.</p>
         <div id="amazonPrivacy"></div>
         <h3>2 · Web Settings</h3>
@@ -58,24 +61,30 @@
         <button id="amazonConnect" class="primary">Connect to Amazon</button>
         <button id="buildCheck" hidden>Check now</button>
         <button id="amazonUpdate" hidden>Update Amazon model</button>
-        <button id="amazonDisconnect" hidden>Disconnect</button>
       </div>
+      <details id="amazonManage" hidden>
+        <summary>Manage connection</summary>
+        <p>To change update mode, disconnect and sign in again. This stops future checks but cannot cancel an import already sent.</p>
+        <button id="amazonDisconnect" hidden>Disconnect</button>
+      </details>
       <div id="amazonGuide" hidden>
-        <h3>3 · Choose how to update</h3>
+        <h3>3 · Connect your profile</h3>
+        <p>Copy the <b>Client ID</b> from this profile’s Web Settings, not the Alexa skill ID or step 5. Keep this tab open.</p>
+        <label>Client ID<input id="amazonClient" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <h3>4 · Choose how to update</h3>
         <label>Model updates
           <select id="amazonMode">
-            <option value="read">Read only</option>
+            <option value="auto" selected>Automatic (recommended)</option>
             <option value="ask">Ask before updating</option>
-            <option value="auto">Automatic</option>
+            <option value="read">Read only</option>
           </select>
         </label>
         <p id="amazonScope">Only check the development model and notify me.</p>
         <p id="amazonWrite" hidden>Amazon grants broad skill and model write access, including certification permissions. This app only imports the existing development package with the selected model replaced. It backs up first and never publishes. Disconnect and reconnect to change mode.</p>
-        <p>Copy the <b>Client ID</b> from this profile’s Web Settings, not the Alexa skill ID or step 5. Keep this tab open.</p>
-        <label>Client ID<input id="amazonClient" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <p>All modes check six example phrases with Amazon. This is silent and uses no household recordings.</p>
         <button id="amazonBegin">Prepare Amazon sign-in</button>
         <div id="amazonFinish" hidden>
-          <h3>4 · Authorise and return</h3>
+          <h3>5 · Authorise and return</h3>
           <small id="amazonExpiry"></small>
           <div class="links"><a id="amazonSignIn" target="_blank" rel="noopener noreferrer">Sign in with Amazon ↗</a></div>
           <p>Approve access. When Amazon says “paste it back to terminal”, <b>ignore the displayed code</b>. No terminal is needed.</p>

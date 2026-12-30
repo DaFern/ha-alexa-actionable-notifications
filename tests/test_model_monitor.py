@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "alexa/app"))
 import model_monitor as mm
 from model_monitor import request as original_request
+from model_monitor import profile as original_profile
 from model_release import validate
 
 
@@ -25,6 +26,7 @@ class ModelTests(unittest.TestCase):
         self.auto = dict(smapi_client_id="client", smapi_client_secret="private",
                          smapi_refresh_token="fixture")
         self.request = self.enterContext(patch.object(mm, "request"))
+        self.profiler = self.enterContext(patch.object(mm, "profile", return_value=None))
 
     def monitor(self, **options):
         return mm.Monitor({**self.options, **options}, self.core, self.directory)
@@ -260,6 +262,54 @@ class ModelTests(unittest.TestCase):
                 monitor.model["interactionModel"]["languageModel"]["intents"].pop()
             update.assert_not_called()
 
+    def test_profile_transport_only_sends_sample_text(self):
+        with patch.object(mm, "HTTPSConnection") as https:
+            reply = https.return_value.getresponse.return_value
+            reply.status, reply.read.return_value = 200, b'{"selectedIntent":{"name":"Number"}}'
+            original_request("api.amazonalexa.com", "/profileNlu", bearer="fixture", utterance="my answer is three")
+            method, path, body, headers = https.return_value.request.call_args.args
+            self.assertEqual((method, path), ("POST", "/profileNlu"))
+            self.assertEqual(json.loads(body), {"utterance": "my answer is three"})
+            self.assertEqual(headers["Content-Type"], "application/json")
+
+    def test_silent_probes_check_selected_intent_and_slot_values(self):
+        replies = [
+            ("AMAZON.YesIntent", {}), ("AMAZON.NoIntent", {}),
+            ("Number", {"Numbers": {"value": "0003"}}),
+            ("Duration", {"Durations": {"value": "PT10M"}}),
+            ("ContinueReading", {}), ("ChooseAnotherBook", {})]
+        def run():
+            self.request.side_effect = [(dict(selectedIntent=dict(name=n, slots=s)), None)
+                                        for n, s in replies]
+            return original_profile("skill", "en-GB", "fixture", lambda: True)
+        self.assertEqual(run(), dict(passed=6, total=6, failed=[]))
+        for call in self.request.call_args_list:
+            self.assertEqual(call.args[1], "/v1/skills/skill/stages/development/interactionModel/locales/en-GB/profileNlu")
+            self.assertIn("utterance", call.kwargs)
+        replies[2] = ("Number", {"Numbers": {"value": "4"}})
+        replies[4] = ("AMAZON.FallbackIntent", {})
+        self.assertEqual(run()["failed"], ["my answer is three", "continue my book"])
+        self.request.side_effect = mm.RequestRejected(403, "private")
+        self.assertEqual(original_profile("skill", "en-GB", "fixture", lambda: True),
+                         {"error": "Profiler unavailable (HTTP 403)"})
+
+    def test_profile_is_cached_but_cannot_authorise_updates(self):
+        monitor = self.connect("auto")
+        self.profiler.return_value = dict(passed=6, total=6, failed=[])
+        for i in range(3):
+            if i == 2:
+                monitor.request_check()
+            self.request.side_effect = [({"access_token": "fixture"}, None), ({}, None),
+                                        ({"manifest": {}}, None), (monitor.model, "rev")]
+            monitor.check()
+            self.assertEqual(monitor.snapshot()["recognition"]["passed"], 6)
+            self.assertIsNone(monitor.baseline)
+            self.assertIsNone(monitor.offer)
+            self.assertEqual(monitor.status, "unverified")
+        self.assertEqual(self.profiler.call_count, 2)
+        monitor.connection(dict(action="disconnect"))
+        self.assertIsNone(monitor.snapshot()["recognition"])
+
     def test_manual_revision_and_automatic_confirmation_are_distinct(self):
         monitor = self.connect("auto")
 
@@ -409,7 +459,7 @@ class ModelTests(unittest.TestCase):
             (b"", "/v1/skills/exports/123"),
             (json.dumps(dict(status="SUCCEEDED", skill=dict(location=url, eTag="rev"))), None),
             (archive.getvalue(), None), (json.dumps(dict(uploadUrl=url)), None), (b"", None),
-            (b"", "/v1/skills/imports/456"), (b'{"status":"SUCCEEDED"}', None)]
+            (b"", "/v1/skills/imports/456")]
         self.amazon(old)
         with patch.object(mm.skill_package, "exchange", side_effect=responses) as exchange:
             monitor.check()
@@ -424,10 +474,30 @@ class ModelTests(unittest.TestCase):
             self.assertEqual(candidate.read("interactionModels/custom/en-US.json"), b"untouched")
             self.assertEqual(json.loads(candidate.read("interactionModels/custom/en-GB.json")), monitor.model)
         self.assertEqual(next(self.directory.glob("*.zip")).read_bytes(), archive.getvalue())
-        self.amazon(monitor.model)
-        monitor.check()
+        for reply, expected in [(TimeoutError(), "unknown"), ((b'{"status":"IN_PROGRESS"}', None), "tracking"),
+                                ((b'{"status":"SUCCEEDED","skill":{"resources":[{"name":"interactionModels.en_GB","status":"SUCCEEDED"}]}}', None), "imported")]:
+            monitor = self.monitor()
+            self.assertNotIn("/imports/", json.dumps(monitor.snapshot()))
+            self.amazon(monitor.model if expected == "imported" else old)
+            with patch.object(mm.skill_package, "exchange", side_effect=[reply]) as poll:
+                monitor.check()
+                poll.assert_called_once()
+                self.assertEqual(poll.call_args.args[1:3], ("GET", "/v1/skills/imports/456"))
+            self.assertEqual(monitor.snapshot()["import_result"], expected)
+            self.assertIsNone(monitor.offer)
+        self.assertIsNone(self.monitor().job)
+        self.assertEqual(monitor.status, "current")
         monitor.notify()
-        self.assertIn("Build verified", self.core.call_args.args[1]["title"])
+        self.assertTrue(self.core.call_args.args[0].endswith("/dismiss"))
+
+    def test_resource_results_are_locale_specific(self):
+        for locale, status, expected in [("en-US", "SUCCEEDED", "package_only"),
+                                         ("en-GB", "FAILED", "failed"), ("en-GB", "SKIPPED", "failed")]:
+            row = dict(name="interactionModels." + locale, status=status)
+            response = json.dumps(dict(status="SUCCEEDED", skill=dict(resources=[row])))
+            with patch.object(mm.skill_package, "exchange", return_value=(response, None)):
+                self.assertEqual(mm.skill_package.import_status("fixture", "/v1/skills/imports/job",
+                                                               "skill", "en-GB"), expected)
 
     def test_unsafe_exports_and_storage_rejected(self):
         with patch.object(mm.skill_package, "exchange") as exchange:

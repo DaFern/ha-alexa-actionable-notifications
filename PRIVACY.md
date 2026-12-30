@@ -22,6 +22,12 @@ services. It does not request your Amazon shopping history or address book.
   for each update. Automatic mode can install new model versions without
   another prompt when the previously verified model still matches.
 
+Automatic is preselected for new connections. All modes can send six fixed
+English examples to Amazon's Utterance Profiler for the development skill.
+They use no microphone, recordings, personal answers or adventure content.
+The app stores the import job reference in private app data to resume
+status checks after restarts.
+
 ## Where data goes
 
 The setup browser sends the profile details and returned authorisation URL

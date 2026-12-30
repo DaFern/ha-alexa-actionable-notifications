@@ -110,11 +110,12 @@ No publishing is required.
    wizard's exact **Allowed Return URL** (not Allowed Origins). Save. If Edit
    is off-screen in Chrome, switch to Desktop site and scroll right. Use
    this profile's Client ID and Client Secret, not the step 5 values.
-3. Choose a mode (below), enter the Client ID, choose **Prepare Amazon sign-in**,
+3. Enter the Client ID, review the update mode (below), choose **Prepare Amazon sign-in**,
    then **Sign in with Amazon**. Sign in as the developer who owns the skill.
 4. On Amazon's ask-cli page, copy the **entire address bar URL**, not just the
    displayed code. Ignore the terminal prompt. Paste the URL and the profile's Client Secret into the same
-   wizard tab within ten minutes. Choose **Finish connection**. The URL is
+   wizard tab within ten minutes. Check the mode on the final Connect button
+   (for example **Connect and enable automatic updates**). The URL is
    sensitive and single-use. No CLI, new public route or app restart is needed.
    If the page expired or you declined consent, start a fresh sign-in.
 
@@ -141,11 +142,20 @@ for that exact revision. It never creates an automatic update baseline.
 Amazon confirmation takes over automatically when build evidence returns.
 Diagnostics report only known fields and types.
 
+When the model matches, **Alexa skill health** shows six silent
+[Utterance Profiler](https://developer.amazon.com/en-US/docs/alexa/smapi/utterance-profiler-api.html)
+checks. These test Yes, No, a number, a duration and two audiobook commands.
+They do not invoke the skill or use an Echo. **Check now** repeats the tests;
+background checks reuse results for the same revision for up to six hours.
+If Amazon refuses profiling, the app shows it separately without changing
+permissions. Passing the examples does not prove a particular revision built
+or enable automatic writes. See **Advanced diagnostics** for missing build status.
+
 The app reads the development model and checks its revision against the
 successful build for that locale, then compares the contents including your
 invocation name. A different model can also mean custom edits. Missing evidence
 or a connection error leaves the status unverified and keeps outstanding warnings.
-**Disconnect** removes the wizard credentials locally and restores manual
+**Manage connection → Disconnect** removes the wizard credentials locally and restores manual
 checks. Revoke access separately at Amazon if no longer needed. Existing
 0.1.10 credentials work until disconnected. A wizard connection or disconnect
 takes precedence over legacy settings, even after restart; remove old `smapi_`
@@ -153,7 +163,10 @@ values separately from Configuration.
 
 ### Development model updates (preview)
 
-- **Read only** (default, including earlier connections) requests
+New connections preselect **Automatic**. Existing permissions and saved modes
+are unchanged. Legacy connections without a chosen mode stay read-only.
+
+- **Read only** requests
   `alexa::ask:skills:read` and `alexa::ask:models:read`. It checks and alerts only.
 - **Ask before updating** offers **Update Amazon model** when a successfully
   built model differs. Review the development model in Amazon first. Confirming
@@ -177,6 +190,10 @@ original ZIP privately in `/data/model-monitor/before-<locale>-*.zip`, then
 uploads via Amazon S3 and imports the package with the export's `If-Match`
 revision. Allow outbound HTTPS to Amazon S3. Other files are copied unchanged.
 Backups may contain sensitive skill settings; keep app backups private.
+Once Amazon returns an import job reference, the app saves it privately
+and resumes polling after restarts. Package success, selected language
+success and build verification are separate. Missing language results
+are shown explicitly. Uncertain imports are never automatically replayed.
 Only a matching model and successful build revision confirm completion.
 If an import times out, inspect Build History and use **Check now** before
 approving another attempt. Disconnect cannot undo an import already sent.

@@ -88,12 +88,15 @@ def stage(name):
         raise BadFormat(f"{name}: Unexpected Amazon response format.") from None
 
 
-def request(host, path, *, form=None, bearer=None):
+def request(host, path, *, form=None, bearer=None, utterance=None):
     connection = HTTPSConnection(host, timeout=8)
     try:
         if form is not None:
             connection.request("POST", path, urlencode(form),
                                {"Content-Type": "application/x-www-form-urlencoded"})
+        elif utterance is not None:
+            connection.request("POST", path, json.dumps({"utterance": utterance}),
+                               {"Authorization": "Bearer " + bearer, "Content-Type": "application/json"})
         else:
             connection.request("GET", path, headers={"Authorization": "Bearer " + bearer,
                                                       "Content-Type": "application/json"})
@@ -179,7 +182,38 @@ def read_model(base, locale, token):
         return remote["interactionModel"], (tag or "").strip('"')
 
 
-def verify(skill, locale, model, credentials, rotate=None, review=None):
+PROBES = (
+    ("yes", "AMAZON.YesIntent", None, None),
+    ("no", "AMAZON.NoIntent", None, None),
+    ("my answer is three", "Number", "Numbers", "3"),
+    ("give me ten minutes", "Duration", "Durations", "PT10M"),
+    ("continue my book", "ContinueReading", None, None),
+    ("choose another book", "ChooseAnotherBook", None, None),
+)
+
+
+def profile(skill, locale, token, active):
+    path = f"/v1/skills/{skill}/stages/development/interactionModel/locales/{locale}/profileNlu"
+    failed = []
+    for phrase, name, slot, value in PROBES:
+        if not active():
+            return None
+        try:
+            reply, _ = request("api.amazonalexa.com", path, bearer=token, utterance=phrase)
+            intent = reply["selectedIntent"]
+            actual = intent.get("slots", {}).get(slot, {}).get("value") if slot else None
+            if slot == "Numbers" and actual == "0003":
+                actual = "3"
+            if intent["name"] != name or actual != value:
+                failed.append(phrase)
+        except RequestRejected as error:
+            return dict(error=f"Profiler unavailable (HTTP {error.status})")
+        except Exception:
+            return dict(error="Profiler unavailable")
+    return dict(passed=len(PROBES) - len(failed), total=len(PROBES), failed=failed)
+
+
+def verify(skill, locale, model, credentials, authenticated, rotate=None, review=None):
     with stage("Amazon sign-in refresh"):
         auth, _ = request("api.amazon.com", "/auth/o2/token",
                           form={"grant_type": "refresh_token", **credentials})
@@ -192,6 +226,8 @@ def verify(skill, locale, model, credentials, rotate=None, review=None):
             rotate(refresh)
         except OSError:
             raise CheckError("Could not save renewed Amazon credentials. Check app storage.") from None
+    if authenticated(token):
+        return "building", "Amazon is importing the development package."
     base = f"/v1/skills/{skill}"
     try:
         info, update, full = read_build(base, locale, token)
@@ -257,10 +293,13 @@ class Monitor:
         self.baseline = self.attempt = self.offer = self.approved = None
         self.matches = self.revision = self.confirmed_revision = None
         self.outcome = ""
+        self.job = self.import_result = self.recognition = self.profile_cache = None
         self.target = digest([self.skill, self.locale, options.get("invocation_name")])
         try:
             saved = json.loads(self.path.read_text())
             if saved.get("target") == self.target:
+                self.job = saved.get("job")
+                self.import_result = saved.get("import_result")
                 self.baseline = saved.get("baseline")
                 self.attempt = saved.get("attempt")
                 if self.attempt == self.key:
@@ -280,6 +319,7 @@ class Monitor:
             tmp.write_text(json.dumps(dict(key=self.key, identity=self.identity, locale=self.locale,
                                             target=self.target, baseline=self.baseline,
                                             attempt=self.attempt, outcome=self.outcome,
+                                            job=self.job, import_result=self.import_result,
                                             confirmed=self.confirmed, confirmed_revision=self.confirmed_revision,
                                             pending=self.pending)))
             tmp.replace(self.path)
@@ -305,6 +345,7 @@ class Monitor:
                         automatic=all(self.credentials.values()), warning=self.warning,
                         mode=self.login.mode, offer=self.offer, outcome=self.outcome,
                         matches=self.matches, manual_revision=self.manual_revision(),
+                        recognition=self.recognition, import_result=self.import_result,
                         access=self.access, return_url=RETURN_URL,
                         legacy=any(self.login.legacy.values()))
 
@@ -330,6 +371,7 @@ class Monitor:
                 self.login.save(values, mode)
                 self.approved = self.offer = None
                 self.matches = self.revision = None
+                self.recognition = self.profile_cache = None
                 self.credentials = values
                 self.generation += 1
                 self.checked = self.access = self.last_check = None
@@ -384,6 +426,7 @@ class Monitor:
     def check(self):
         with self.lock:
             credentials, generation = self.credentials, self.generation
+            job, force, cache = self.job, self.queued, self.profile_cache
             self.checking, self.queued = True, False
             approved, self.approved = self.approved, None
             self.offer = None
@@ -394,13 +437,33 @@ class Monitor:
         version = self.release["version"]
         access = None
         matches = revision_key = None
+        recognition = token = None
+
+        def authenticated(bearer):
+            nonlocal token
+            token = bearer
+            if not job:
+                return False
+            try:
+                progress = skill_package.import_status(token, job, self.skill, self.locale)
+            except Exception:
+                progress = "unknown"
+            with self.lock:
+                if generation != self.generation:
+                    return True
+                self.import_result = progress
+                if progress not in ("tracking", "unknown"):
+                    self.job = None
+                self.save()
+            return progress == "tracking"
+
         if not self.locale:
             result = "unverified", "Select your Echo language in step 2 and save in step 6."
         elif not all(credentials.values()):
             result = "unverified", "Automatic checks are off. You can confirm a build manually."
         else:
             try:
-                args = (self.skill, self.locale, self.model, credentials,
+                args = (self.skill, self.locale, self.model, credentials, authenticated,
                         lambda refresh: self.rotate(generation, refresh))
                 if mode == "read":
                     result = verify(*args)
@@ -424,7 +487,13 @@ class Monitor:
             except Exception:
                 access = False
                 result = "unverified", "Unexpected verification error. Check the app version and retry."
-        if review and result[0] == "rebuild":
+        if matches and token and generation == self.generation:
+            if not force and revision_key and cache and cache[0] == revision_key and time.monotonic() < cache[1]:
+                recognition = cache[2]
+            else:
+                recognition = profile(self.skill, self.locale, token, lambda: generation == self.generation)
+                cache = (revision_key, time.monotonic() + 21600, recognition)
+        if review and result[0] == "rebuild" and not self.job:
             token, remote = review[0]
             fingerprint = digest(normalized(remote))
             revision = digest([self.key, fingerprint, generation])
@@ -432,12 +501,14 @@ class Monitor:
                      and self.baseline["version"] < version and self.baseline.get("digest") == fingerprint)
             if remote["languageModel"].get("invocationName") != model["languageModel"]["invocationName"]:
                 result = "rebuild", "Invocation names differ. Match the app to Amazon before updating."
-            elif approved == revision or (mode == "auto" and known and self.attempt != self.key):
-                def reserve():
+            elif approved == revision or (mode == "auto" and known and self.attempt is None
+                                          and self.import_result not in ("failed", "unknown", "tracking")):
+                def reserve(path=None):
                     with self.lock:
                         if self.generation != generation:
                             raise ValueError
                         self.attempt, self.outcome = self.key, "checking"
+                        self.job, self.import_result = path, "tracking" if path else "unknown"
                         self.save()
                         if self.warning:
                             raise OSError
@@ -450,7 +521,7 @@ class Monitor:
                 try:
                     skill_package.update(token, self.skill, self.locale, self.model, self.path.parent,
                                          lambda item: digest(normalized(item)) == fingerprint, reserve)
-                    result = "building", "Package imported. Waiting for a verified Amazon build."
+                    result = "building", "Import submitted. Checking progress automatically."
                 except Exception:
                     result = "rebuild", "Update not confirmed. Check Amazon Build History before retrying."
                     with self.lock:
@@ -464,6 +535,7 @@ class Monitor:
             if generation != self.generation:
                 return
             self.access = access
+            self.recognition, self.profile_cache = recognition, cache if matches else None
             self.matches, self.revision = matches, revision_key
             self.checking = False
             self.last_check = time.monotonic()
@@ -473,6 +545,10 @@ class Monitor:
             if matches is not None and (not revision_key or revision_key != self.confirmed_revision):
                 self.confirmed = self.confirmed_revision = None
             if self.status == "current":
+                # A later independent verification resolves a past failure,
+                # but never mask a failed resource on the poll that reported it.
+                if not job and self.import_result in ("failed", "unknown"):
+                    self.import_result = None
                 self.confirmed_revision = revision_key
                 self.baseline = dict(version=version, digest=digest(normalized(model)))
                 if self.attempt == self.key:
@@ -492,16 +568,21 @@ class Monitor:
 
     def notify(self):
         state = self.snapshot()
-        pending = state["pending"]
-        signature = (pending, state["detail"] if pending else None, state["outcome"])
+        failures = (state["recognition"] or {}).get("failed")
+        pending = (state["pending"] and state["status"] not in ("building", "updating")
+                   and not (state["matches"] and state["status"] == "unverified"))
+        attention = state["automatic"] and (state["import_result"] in ("failed", "unknown") or bool(failures))
+        signature = (pending, state["detail"] if pending else None, attention, state["import_result"], failures)
         if self.sent == signature:
             return
         data = {"notification_id": "alexa_notifications_model"}
         action = "dismiss"
-        if state["outcome"] == "verified" and state["status"] == "current":
+        if attention:
             action = "create"
-            data.update(title="Alexa Actionable Notifications · Build verified",
-                        message=f"Amazon confirmed model v{state['version']} for {self.locale}.")
+            data.update(title="Alexa Actionable Notifications · Review development skill",
+                        message=("Check the latest import in Amazon Build History before retrying."
+                                 if state["import_result"] in ("failed", "unknown") else
+                                 f"Review the failed {self.locale} recognition checks in the app."))
         elif pending:
             action = "create"
             detail = state["detail"]
