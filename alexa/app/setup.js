@@ -297,12 +297,36 @@ function checkProgress() {
     seconds ? `Check again in ${seconds}s` : "Check now";
 }
 
+function skillHealth(state) {
+  if (!state) return ["review", "Skill monitoring unavailable"];
+  if (state.checking || state.queued || ["building", "updating"].includes(state.status))
+    return ["checking", state.status === "updating" ? "Updating Alexa skill…" :
+      state.status === "building" ? "Alexa update in progress…" : "Checking Alexa skill…"];
+  const checks = state.recognition;
+  if (state.warning || state.status === "failed" || state.access === false ||
+      checks?.failed?.length || ["failed", "unknown"].includes(state.import_result))
+    return ["error", "Alexa skill needs attention"];
+  if (state.offer) return ["review", "Interaction model update available"];
+  if (state.matches === false || state.status === "rebuild" || state.pending)
+    return ["review", "Review Alexa interaction model"];
+  if (!state.locale) return ["review", "Choose your Echo language"];
+  if (!state.automatic) return ["idle", "Connect Amazon for automatic checks"];
+  if (state.access && state.matches && checks?.total > 0 && checks.passed === checks.total &&
+      (state.status === "current" || (state.status === "unverified" && state.confirmed === "manual")))
+    return ["healthy", `✓ Alexa skill healthy · ${checks.total}/${checks.total} passed`];
+  if (checks?.error) return ["review", "Alexa phrase checks unavailable"];
+  return ["review", "Alexa skill verification incomplete"];
+}
+
 function buildReport(settings) {
   const state = settings.model_status;
   app.model_status = state;
   el("amazonPanel").hidden = !state;
   el("buildPanel").hidden = !settings.configured;
   if (!settings.configured) return;
+  const [health, text] = skillHealth(state);
+  el("buildPanel").dataset.health = health;
+  el("healthText").textContent = text;
   if (!state) {
     el("buildState").textContent = "Unverified · Model monitoring unavailable";
     el("buildHelp").hidden = true;
@@ -332,8 +356,6 @@ function buildReport(settings) {
     `Phrase checks: ${checks.error}. Try Check now later.` :
     `Phrase checks: ${checks.passed}/${checks.total} passed` +
       (checks.failed.length ? ` · Review: ${checks.failed.join(", ")}` : " · All sample phrases recognised.");
-  el("buildPanel").classList.toggle("warn", !!(state.pending || checks?.failed?.length ||
-    ["failed", "unknown"].includes(state.import_result)));
   el("buildEvidence").hidden = !modelOnly;
   el("buildEvidence").textContent = evidence;
   el("buildDiagnostics").hidden = !modelOnly;
@@ -351,18 +373,13 @@ function buildReport(settings) {
   cooldownUntil = Date.now() + (state.cooldown || 0) * 1000;
   checkProgress();
   const busy = state.checking || state.queued;
-  if (state.automatic) {
-    el("buildFeedback").textContent = state.checking ?
-      (state.status === "updating" ? state.detail : "Checking Amazon…") :
-      state.queued ? "Request queued. Results will appear here." :
-      state.checked ? `${modelOnly ? label : names[state.status]} · ${new Date(state.checked).toLocaleTimeString()}. ${modelOnly ? evidence : state.detail}` : "";
-  } else el("buildFeedback").textContent = "";
+  el("buildFeedback").textContent = state.queued ? "Request queued. Results will appear here." : "";
   const secure = window.isSecureContext && location.protocol === "https:";
-  el("amazonLocal").hidden = secure;
+  el("amazonLocal").hidden = secure || !state.locale || (state.automatic && !state.offer);
   el("amazonStatus").textContent = state.automatic ?
     (busy ? "Checking Amazon…" : state.access === false ? "Verification failed" : state.access ? "Connected to Amazon" : "Credentials saved") :
     !state.locale ? "Not connected · Save your Echo language first." :
-    !secure ? "Not connected · Open Home Assistant over HTTPS to connect." : "Not connected · Optional";
+    "Not connected · Optional";
   el("amazonConnect").hidden = !!state.automatic;
   const modes = {read: "Read only", ask: "Ask before updating", auto: "Automatic"};
   el("amazonHeading").textContent = state.automatic ? "Alexa skill health" : "Automatic Amazon verification";
@@ -370,7 +387,6 @@ function buildReport(settings) {
   if (state.automatic) el("amazonStatus").textContent += ` · ${modes[state.mode] || modes.read}`;
   el("amazonUpdate").hidden = !state.offer;
   el("amazonUpdate").disabled = !secure;
-  if (state.offer && !secure) el("amazonStatus").textContent += " Open over HTTPS to approve.";
   el("amazonConnect").disabled = !state.locale || !secure;
   el("amazonDisconnect").hidden = !state.automatic;
   if (state.automatic && state.access !== null) el("amazonMessage").textContent = "";

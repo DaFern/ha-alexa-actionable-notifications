@@ -13,7 +13,8 @@
     <div><strong>Alexa Actionable Notifications</strong>
       <div id="status" role="status">Loading app settings…</div></div>
   </header>
-  <aside id="buildPanel" hidden>
+  <details id="buildPanel" hidden>
+    <summary id="healthSummary"><span id="healthText" aria-live="polite">Checking Alexa skill…</span></summary>
     <strong id="buildState" role="status"></strong>
     <div id="recognition" hidden></div>
     <div id="importProgress" hidden></div>
@@ -42,7 +43,7 @@
     <div class="requirement" id="amazonPanel" hidden>
       <h2 id="amazonHeading">Automatic Amazon verification</h2>
       <p id="amazonStatus" role="status"></p>
-      <p class="note" id="amazonLocal" hidden>At home on HTTP? Open your external HTTPS Home Assistant address in Chrome, then open this app’s web UI there. Use HTTPS to connect or approve updates. You can return to the Companion app for status and checks.</p>
+      <p class="note" id="amazonLocal" hidden>To connect or approve updates, open your external HTTPS Home Assistant address in Chrome and reopen this app there. You can return to the Companion app for checks. <a class="httpsHelp" href="https://github.com/DaFern/ha-alexa-actionable-notifications/blob/main/README.md#https-without-nabu-casa" target="_blank" rel="noopener noreferrer">Set up HTTPS without Nabu Casa ↗</a></p>
       <details id="amazonProfile">
         <summary>Amazon security profile · Both URLs</summary>
         <p>Open the <a href="https://developer.amazon.com/loginwithamazon/console/site/lwa/overview.html" target="_blank" rel="noopener noreferrer">Login with Amazon console ↗</a> as the skill owner. Create a separate profile for updates or open your existing one.</p>
@@ -101,7 +102,7 @@
       <small id="amazonCheckHelp" hidden>Checks run in the background. Tap once and wait for the last check time to change. The 30-second countdown prevents repeat checks. In Automatic mode a check can install an eligible update.</small>
     </div>
     <div id="buildFeedback" role="status"></div>
-  </aside>
+  </details>
   <nav aria-label="Setup steps">
     <button>1 · Prepare</button><button>2 · Skill</button><button>3 · Model</button><button>4 · Endpoint</button>
     <button>5 · Link</button><button>6 · Apply</button><button>7 · Test</button>
@@ -139,7 +140,7 @@
         <button id="recheck">Check again</button>
       </div>
       <p id="alternate" hidden>This app uses an existing backend. Check that integration and its Echo speakers before continuing.</p>
-      <p class="note">You’ll also need a public HTTPS address on port 443 and a proxy that can forward one path to this app.</p>
+      <p class="note">You’ll also need a public HTTPS address on port 443 and a proxy that can forward one path to this app. <a class="httpsHelp" href="https://github.com/DaFern/ha-alexa-actionable-notifications/blob/main/README.md#https-without-nabu-casa" target="_blank" rel="noopener noreferrer">Set up HTTPS without Nabu Casa ↗</a></p>
     </section>
     <section hidden>
       <h1>Create your skill</h1>
@@ -170,7 +171,7 @@
       <p>In Amazon’s <b>Skills</b> list, find the new skill and click <b>View Skill ID</b>. Copy the entire ID starting with <b>amzn1.ask.skill.</b> and paste it below.</p>
       <label>Alexa skill ID<input id="skill_id" autocomplete="off" placeholder="amzn1.ask.skill.…" required maxlength="145"></label>
       <label>Public Home Assistant address<input id="ha_url" type="url" placeholder="https://ha.example.org" required></label>
-      <small>Enter only the public address, e.g. https://ha.example.org. Leave out /lovelace, the app path and local port 8123. The guide adds /alexa-notifications in step 4.</small>
+      <small>Enter only the public address, e.g. https://ha.example.org. Leave out /lovelace, the app path and local port 8123. The guide adds /alexa-notifications in step 4. <a class="httpsHelp" href="https://github.com/DaFern/ha-alexa-actionable-notifications/blob/main/README.md#https-without-nabu-casa" target="_blank" rel="noopener noreferrer">Set up HTTPS without Nabu Casa ↗</a></small>
       <label>Invocation name<input id="invocation_name" maxlength="60" required></label>
       <small>This is the spoken name, for example “notification helper”. Leave out “Alexa”. Use the same words in your Home Assistant integration and every language model.</small>
       <p class="note">Already have a working skill? Keep it enabled while you test the new one. Use the new skill’s ID here. You’ll review and save these settings in step 6.</p>
@@ -188,6 +189,7 @@
     </section>
     <section hidden>
       <h1>Set the HTTPS endpoint</h1>
+      <small><a class="httpsHelp" href="https://github.com/DaFern/ha-alexa-actionable-notifications/blob/main/README.md#https-without-nabu-casa" target="_blank" rel="noopener noreferrer">Set up HTTPS without Nabu Casa ↗</a></small>
       <p>Alexa sends signed requests to one path on your public Home Assistant address. If you’ve already set up this route, go straight to the Amazon instructions below.</p>
       <details>
         <summary>Set up the reverse proxy · NGINX and other proxies</summary>

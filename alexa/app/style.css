@@ -13,8 +13,14 @@ i:nth-child(even) { height: 20px; }
 i:nth-child(3) { height: 30px; }
 #status, small, .note { color: var(--muted); font-size: .9rem; }
 nav { flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
-#buildPanel { background: var(--paper); border-left: 5px solid var(--accent); border-radius: 12px; padding: 16px; margin-bottom: 16px; overflow-wrap: anywhere; }
-#buildPanel.warn { border-color: #df8700; }
+#buildPanel { background: var(--paper); border-left: 4px solid var(--border); padding: 0 12px; margin: 0 0 12px; overflow-wrap: anywhere; }
+#buildPanel[open] { padding-bottom: 12px; }
+#healthSummary { padding: 11px 12px; margin: 0 -12px; font-size: .9rem; color: var(--ink); }
+#buildPanel[data-health="healthy"] { border-left-color: #31b47a; }
+#buildPanel[data-health="checking"] { border-left-color: #479ee8; }
+#buildPanel[data-health="review"] { border-left-color: #df8700; }
+#buildPanel[data-health="error"] { border-left-color: #df5353; }
+.httpsHelp { font-size: .88rem; }
 #buildTime { display: block; margin: 4px 0; }
 #amazonPanel .links, #amazonGuide button { margin-top: 12px; }
 #amazonGuide input { min-width: 0; padding: 9px; }

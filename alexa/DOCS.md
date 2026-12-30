@@ -12,7 +12,7 @@ registration and account linking. Use a private development skill.
 - A public Home Assistant HTTPS address on port 443, with a trusted certificate
   and control of the reverse proxy. The app must also reach that address from
   inside your network. If necessary use split DNS. A remote access URL alone
-  does not provide a route to the app.
+  does not provide a route to the app. [Set up HTTPS without Nabu Casa](https://github.com/DaFern/ha-alexa-actionable-notifications/blob/main/README.md#https-without-nabu-casa).
 - An Amazon Developer account associated with your Echo.
 - Check **Alexa app → Devices → your Echo → Settings → Language**. Match the
   full device language, even if your address or browser language differs.
@@ -101,7 +101,10 @@ No publishing is required.
 ### Optional automatic verification
 
 1. Open Home Assistant over HTTPS in a browser. After saving the skill and
-   Echo language, select **Automatic Amazon verification → Connect to Amazon**.
+   Echo language, expand the status bar above the steps and select **Connect to Amazon**.
+   The bar stays collapsed until you open it. **Healthy** means the model
+   matches, the sample phrases passed and the build was verified by Amazon or
+   confirmed manually for that revision. Expand it to see which.
 2. In the [Login with Amazon console](https://developer.amazon.com/loginwithamazon/console/site/lwa/overview.html)
    create a separate security profile. In **General**, enter the URL of your
    privacy notice. If the [project notice](https://github.com/DaFern/ha-alexa-actionable-notifications/blob/main/PRIVACY.md)

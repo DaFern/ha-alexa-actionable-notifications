@@ -27,7 +27,7 @@ before(async () => {
 });
 after(async () => browser?.close());
 
-async function open(t, data) {
+async function open(t, data, site = "https://guide.test") {
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -40,7 +40,7 @@ async function open(t, data) {
   await page.setRequestInterception(true);
   page.on("request", request => {
     const {pathname, origin} = new URL(request.url());
-    if (origin !== "https://guide.test") return request.abort();
+    if (origin !== site) return request.abort();
     if (files[pathname]) {
       const [contentType, file] = files[pathname];
       return request.respond({contentType, body: fs.readFileSync(path.join(app, file))});
@@ -56,7 +56,7 @@ async function open(t, data) {
     }
     return request.respond({contentType: "application/json", body: JSON.stringify(data[pathname])});
   });
-  await page.goto("https://guide.test/");
+  await page.goto(site + "/");
   await page.waitForSelector("article:not([hidden])");
   return page;
 }
@@ -65,6 +65,12 @@ test("Prepare gates all steps, refreshes on return and carries the companion nam
   const data = {"/settings.json": settings, "/prerequisites.json": {media: "missing", companion: "missing"}};
   const page = await open(t, data);
   await page.waitForSelector("#mediaInstall:not([hidden])");
+  assert.equal(await page.$eval("#buildPanel", e => e.hidden), true);
+  assert.match(fs.readFileSync(path.resolve(app, "../../README.md"), "utf8"), /^## HTTPS without Nabu Casa$/m);
+  const links = await page.$$eval(".httpsHelp", nodes => nodes.map(a => [a.href, a.target]));
+  assert.equal(links.length, 4);
+  for (const link of links) assert.deepEqual(link, [
+    "https://github.com/DaFern/ha-alexa-actionable-notifications/blob/main/README.md#https-without-nabu-casa", "_blank"]);
   assert.equal(await page.$$eval("nav button:disabled", nodes => nodes.length), 6);
   assert.equal(await page.$eval("#next", next => next.disabled), true);
   assert.equal(await page.$eval("#companionInstall", link => link.href),
@@ -117,6 +123,29 @@ test("an interrupted check is recoverable and does not recommend reinstalling", 
   assert.equal(await page.$eval("#next", next => next.disabled), true);
 });
 
+test("local mobile health is compact, survives a refresh and shows HTTPS help only when needed", async t => {
+  const state = {locale: "en-GB", version: 1, status: "unverified", automatic: true,
+    mode: "auto", access: true, matches: true, confirmed: "manual", warning: "", detail: "",
+    recognition: {passed: 6, total: 6, failed: []}};
+  const page = await open(t, {"/settings.json": {...settings, configured: true, model_status: state},
+    "/echoes.json": {status: "ready", echoes: []}}, "http://guide.test");
+  assert.match(await page.$eval("#healthText", e => e.textContent), /healthy · 6\/6/);
+  assert.ok(await page.$eval("#buildPanel", e => !e.open && e.offsetHeight <= 55));
+  assert.ok(await page.$eval("nav", e => e.getBoundingClientRect().bottom < innerHeight / 2));
+  await page.click("#healthSummary");
+  assert.equal(await page.$eval("#amazonLocal", e => e.hidden), true);
+  await page.click("#healthSummary");
+  state.recognition = {passed: 5, total: 6, failed: ["yes"]};
+  await page.click("#refresh");
+  await page.waitForSelector('#buildPanel[data-health="error"]:not([open])');
+  Object.assign(state, {recognition: null, matches: false, status: "rebuild", offer: "review"});
+  await page.click("#healthSummary");
+  await page.waitForSelector("#refresh:enabled");
+  await page.click("#refresh");
+  await page.waitForSelector("#amazonLocal a", {visible: true});
+  assert.match(await page.$eval("#healthText", e => e.textContent), /update available/);
+});
+
 test("mobile rebuild banner downloads the active model independently of draft edits", async t => {
   const options = {...settings.options, skill_id: "amzn1.ask.skill.test", ha_url: "https://example.org"};
   const model_status = {version: 2, locale: "en-GB", pending: true, automatic: false,
@@ -124,6 +153,7 @@ test("mobile rebuild banner downloads the active model independently of draft ed
   const page = await open(t, {"/settings.json": {...settings, configured: true, options, model_status},
     "/echoes.json": {status: "ready", echoes: []}});
   assert.match(await page.$eval("#buildState", el => el.textContent), /Check rebuild · Model v2 · en-GB/);
+  await page.click("#healthSummary");
   await page.click("#buildHelp summary");
   await page.waitForSelector("#buildAck", {visible: true});
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -154,6 +184,7 @@ test("guided mobile Amazon connection, check and disconnect", async t => {
   const page = await open(t, {"/settings.json": {...settings, configured: true, options, model_status: state},
     "/echoes.json": {status: "ready", echoes: []}, "/amazon-login": respond, "/model-action": respond});
   await page.waitForSelector("#refresh:enabled", {visible: true});
+  await page.click("#healthSummary");
   await page.click("#amazonConnect");
   assert.equal(await page.$eval("#amazonProfile", e => e.open), true);
   assert.equal(await page.$eval("#amazonPrivacy pre", e => e.textContent),
@@ -201,12 +232,13 @@ test("manual check shows progress, safe failure, countdown and successful retry"
       return {...state, checking: true};
     },
   });
+  await page.click("#healthSummary");
   await page.waitForSelector("#buildCheck:enabled", {visible: true});
   await page.click("#buildCheck");
   await page.waitForFunction(() => document.querySelector("#buildCheck:disabled")?.textContent === "Checking…");
   Object.assign(state, {checked: new Date().toISOString(), access: false, cooldown: 2,
     detail: "Skill access: HTTP 403."});
-  await page.waitForFunction(() => document.querySelector("#buildFeedback").textContent.includes("HTTP 403"));
+  await page.waitForFunction(() => document.querySelector("#buildDetail").textContent.includes("HTTP 403"));
   assert.match(await page.$eval("#buildCheck:disabled", e => e.textContent), /Check again in/);
   await page.click("#buildCheck");
   assert.equal(checks, 1);
@@ -214,7 +246,8 @@ test("manual check shows progress, safe failure, countdown and successful retry"
   await page.click("#buildCheck");
   Object.assign(state, {status: "current", checked: new Date().toISOString(), access: true,
     cooldown: 30, detail: "Build verified."});
-  await page.waitForFunction(() => document.querySelector("#buildFeedback").textContent.includes("Build verified"));
+  await page.waitForFunction(() => document.querySelector("#buildDetail").textContent.includes("Build verified"));
+  assert.equal(await page.$eval("#buildFeedback", e => e.textContent), "");
   assert.equal(checks, 2);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });
@@ -233,6 +266,8 @@ test("a matching model stays connected without claiming build success", async t 
       return Object.assign(state, {confirmed: "manual", manual_revision: null});
     },
   });
+  assert.match(await page.$eval("#healthText", e => e.textContent), /verification incomplete/);
+  await page.click("#healthSummary");
   await page.waitForSelector("#confirmRevision", {visible: true});
   assert.match(await page.$eval("#amazonStatus", e => e.textContent), /Connected to Amazon/);
   assert.match(await page.$eval("#buildState", e => e.textContent), /Interaction model up to date/);
@@ -267,6 +302,7 @@ test("automatic is preselected and ask mode requires replacement confirmation", 
     },
     "/model-action": data => { calls.push(data); return {...state, offer: null}; },
   });
+  await page.click("#healthSummary");
   await page.waitForSelector("#amazonConnect", {visible: true});
   await page.click("#amazonConnect");
   assert.equal(await page.$eval("#amazonMode", e => e.value), "auto");

@@ -9,7 +9,7 @@ app** and **English Alexa interaction model**. Host the skill on Home
 Assistant OS, or use the same skill code on AWS Lambda. Each household creates
 its own development skill in the Alexa Developer Console.
 
-**App 0.1.16 and integration 0.1.7 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
+**App 0.1.17 and integration 0.1.7 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
 tests. Verify the model build and an Echo conversation for your locale.
 Version 0.1.0 accepts UK English only. The five-locale guide and handler
 must be used together for other English locales.
@@ -23,7 +23,7 @@ the **integration** supplies Home Assistant actions. Choose one skill host:
   `https://github.com/DaFern/ha-alexa-actionable-notifications` to the app
   store repositories. Install and start the app, then select **Open Web UI**.
   **Prepare** walks you through both integrations below. You need a public
-  HTTPS reverse proxy you can configure.
+  HTTPS reverse proxy you can configure. [Set up HTTPS without Nabu Casa](#https-without-nabu-casa).
 - **[AWS Lambda](alexa/README.md)**: set up both integrations below, then
   follow the Lambda instructions instead of installing the app. Lambda still
   needs HTTPS access to Home Assistant.
@@ -60,7 +60,7 @@ Keep the entry title the same as that name so the guide can match it.
 
 ### 3. Create and test the skill
 
-After setup, use **Automatic Amazon verification → Connect to Amazon** in
+After applying the settings, expand the status bar above the steps and select **Connect to Amazon** in
 the app to [enable model checks or opt into development updates](alexa/DOCS.md#optional-automatic-verification).
 Automatic is preselected for new connections. Review the permissions before
 connecting or choose Ask before updating or Read only. Existing modes are preserved.
@@ -73,6 +73,47 @@ English (Australia, Canada, India, UK or US). Select the Amazon account
 region separately when linking. Both hosts require Alexa account linking.
 In the app, follow step 7 to enable the skill, link your account, choose
 an Echo and tap **Send test**.
+
+## HTTPS without Nabu Casa
+
+This walkthrough uses **Home Assistant OS, DuckDNS and the NGINX Home Assistant
+SSL proxy app**. If your own HTTPS address already works, skip to step 5.
+Nabu Casa remote access alone cannot forward the skill’s custom path to this app.
+
+1. **Check your connection.** This method needs a public IP address and a router
+   that can forward incoming TCP port 443. If your ISP uses carrier-grade NAT,
+   ask about a public IP first. Reserve a fixed LAN address for the Home Assistant
+   machine. Make a backup and keep a working local login while setting up the proxy.
+2. **Get a name and certificate.** Register a name at [DuckDNS](https://www.duckdns.org/).
+   In **Settings → Apps → Install app**, install [DuckDNS](https://github.com/home-assistant/addons/blob/master/duckdns/DOCS.md).
+   In its Configuration, enter the full domain (for example `my-home.duckdns.org`)
+   and your private DuckDNS token. Review and accept the Let's Encrypt terms,
+   keep `fullchain.pem` and `privkey.pem`, then save, enable start on boot and
+   start the app. Check its logs for successful certificate creation.
+3. **Set up the proxy.** Install [NGINX Home Assistant SSL proxy](https://github.com/home-assistant/addons/blob/master/nginx_proxy/DOCS.md#how-to-use).
+   Follow its **How to use** instructions for `use_x_forwarded_for` and
+   `trusted_proxies` in Home Assistant's existing `http:` section. Trust only the
+   proxy address or the documented app network. Validate the configuration and
+   restart Home Assistant after changing it. In NGINX, enter your domain without
+   `https://`, use the certificate files from step 2, and enable start on boot.
+   Start NGINX and check its logs. For a new setup NGINX handles HTTPS; keep
+   Home Assistant's own LAN connection on HTTP.
+4. **Test remote access.** Forward **TCP 443** on the router to **443** on
+   the Home Assistant machine. Do not forward 8123, 8590 or 8099. On your phone
+   with Wi-Fi off, open `https://my-home.duckdns.org` in Chrome using your own
+   name. Check that the login opens without a certificate warning. Repeat on
+   Wi-Fi. If only mobile data works, configure local DNS to point that same
+   name to your proxy's LAN address or enable NAT loopback on the router.
+5. **Return to the wizard.** In step 2 enter only the HTTPS address, without
+   a dashboard path or port. In step 4 expand **Set up the reverse proxy**,
+   copy the generated block and follow the [Alexa route instructions](alexa/DOCS.md#https-route).
+   This sends only `POST /alexa-notifications` to the skill. Test with the
+   wizard in step 7, not by opening the endpoint in a browser.
+
+For Amazon authorisation, sign in to Home Assistant at that HTTPS address in
+Chrome, open **Settings → Apps → Alexa Actionable Notifications → Open Web UI**,
+expand the status bar and choose **Connect to Amazon**. You can then return to
+the Companion app for everyday checks.
 
 ## Ask a question in the visual editor
 
