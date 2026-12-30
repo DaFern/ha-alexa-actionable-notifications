@@ -264,6 +264,27 @@ class Wizard(unittest.TestCase):
         self.enterContext(patch.object(server, "SUPERVISOR", "127.0.0.1"))
         self.boot = json.loads(self.send(self.port, "GET", "/settings.json")[1])["boot"]
 
+    def test_step_three_bound_to_draft_and_endpoint_stays_closed(self):
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        port = self.listen(server.ingress_app(self.initial, "app", lambda: True, directory=directory))
+        def settings():
+            return json.loads(self.send(port, "GET", "/settings.json")[1])
+        headers = {"X-Setup-Boot": settings()["boot"]}
+        draft = dict(skill_id=VALUES["skill_id"], invocation_name="my helper", model_locale="en-GB")
+        with patch.object(server.Monitor, "run"):
+            for data, expected in [(dict(draft, model_locale="invalid"), 409), (draft, 200)]:
+                status, body = self.send(port, path="/prepare-model", body=json.dumps(data).encode(), **headers)
+                self.assertEqual(status, expected)
+            target = json.loads(body)["setup_target"]
+            self.assertFalse(settings()["configured"])
+            self.assertEqual(settings()["options"], self.initial)
+            login = dict(path="/amazon-login", body=b'{"action":"begin","client":"amzn1.application-oa2-client.test","mode":"auto"}')
+            self.assertEqual(self.send(port, **login, **headers)[0], 409)
+            headers["X-Model-Target"] = target
+            self.assertEqual(self.send(port, **login, **headers)[0], 403)
+            self.assertEqual(self.send(port, **login, **headers, Origin=ORIGIN)[0], 200)
+            self.request.assert_not_called()
+
     def apply(self, options=VALUES, **headers):
         return self.send(self.port, path="/apply", body=json.dumps(options).encode(),
                          **{"X-Setup-Boot": self.boot, **headers})

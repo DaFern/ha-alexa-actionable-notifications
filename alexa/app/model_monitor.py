@@ -155,19 +155,28 @@ def build_info(status, locale):
         return info, update, full
 
 
+class MissingBuild(BadFormat):
+    """Both successful status responses omitted model information."""
+
+
 def read_build(base, locale, token):
     failures = []
+    missing = True
     for suffix in ("/status?resource=interactionModel", "/status"):
         try:
             with stage("Skill access"):
                 status, _ = request("api.amazonalexa.com", base + suffix, bearer=token)
         except BadFormat as error:
+            missing = False
             failures.append(str(error))
             continue
+        missing = missing and isinstance(status, dict) and set(status) <= {"manifest"}
         try:
             return build_info(status, locale)
         except CheckError as error:
             failures.append(str(error))
+    if missing:
+        raise MissingBuild(f"Filtered: {failures[0]} Full: {failures[1]}")
     if failures[0] == failures[1]:
         raise BadFormat("Both status requests: " + failures[0])
     raise BadFormat(f"Filtered: {failures[0]} Full: {failures[1]}")
@@ -213,7 +222,37 @@ def profile(skill, locale, token, active):
     return dict(passed=len(PROBES) - len(failed), total=len(PROBES), failed=failed)
 
 
-def verify(skill, locale, model, credentials, authenticated, rotate=None, review=None):
+def starter_name(remote, desired):
+    """Recognise only an empty Start from Scratch or the stock Hello World sample."""
+    language = remote.get("languageModel")
+    if set(remote) != {"languageModel"} or not isinstance(language, dict):
+        return None
+    if set(language) - {"invocationName", "intents", "types"} or language.get("types", []) != []:
+        return None
+    invocation = language.get("invocationName")
+    if invocation not in (desired, "hello world", "change me", "sample invocation name"):
+        return None
+    defaults = ("AMAZON.CancelIntent", "AMAZON.HelpIntent", "AMAZON.StopIntent",
+                "AMAZON.NavigateHomeIntent", "AMAZON.FallbackIntent")
+    hello = ["hello", "how are you", "say hi world", "say hi", "hi", "say hello world", "say hello"]
+    seen = set()
+    for intent in language["intents"]:
+        if not isinstance(intent, dict) or set(intent) - {"name", "slots", "samples"}:
+            return None
+        name = intent.get("name")
+        if not isinstance(name, str) or name in seen or intent.get("slots", []) != []:
+            return None
+        seen.add(name)
+        samples = intent.get("samples", [])
+        if name == "HelloWorldIntent":
+            if not isinstance(samples, list) or normalized(samples) != sorted(hello):
+                return None
+        elif name not in defaults or samples != []:
+            return None
+    return invocation
+
+
+def verify(skill, locale, model, credentials, authenticated, rotate=None, review=None, initial=False):
     with stage("Amazon sign-in refresh"):
         auth, _ = request("api.amazon.com", "/auth/o2/token",
                           form={"grant_type": "refresh_token", **credentials})
@@ -234,13 +273,15 @@ def verify(skill, locale, model, credentials, authenticated, rotate=None, review
     except (BadFormat, RequestRejected) as error:
         if isinstance(error, RequestRejected) and error.status not in (400, 403, 404, 410):
             raise
-        # A readable model alone never establishes a successful build or
-        # permits an import. Only report the comparison as diagnostic evidence.
+        # Missing status cannot authorise updates. New setups may separately
+        # offer a user-confirmed stock starter installation.
         try:
             remote, revision = read_model(base, locale, token)
         except CheckError as download_error:
             raise CheckError(f"{error} {download_error}") from None
         matches = normalized(remote) == normalized(model["interactionModel"])
+        if initial and not matches and review and isinstance(error, MissingBuild):
+            review(token, remote, revision)
         raise ModelOnly(matches, revision, str(error)) from None
     if update["status"] == "IN_PROGRESS" or (
             update["status"] == "SUCCEEDED" and full.get("status") == "IN_PROGRESS"):
@@ -261,13 +302,17 @@ def verify(skill, locale, model, credentials, authenticated, rotate=None, review
         return "unverified", "Revision check: the model and build differ. Check again after the build."
     if normalized(remote) != normalized(model["interactionModel"]):
         if review:
-            review(token, remote)
+            review(token, remote, revision)
         return "rebuild", "Amazon’s development model differs. Review any custom edits before replacing it."
     return "current", "Amazon confirmed a successful build of the matching model.", revision
 
 
 class Monitor:
-    def __init__(self, options, core, directory):
+    def __init__(self, options, core, directory, *, initial=False):
+        self.initial = initial
+        self.setup_options = dict(options) if initial else None
+        self.starter = None
+        self.retired = False
         self.core = core
         self.path = directory / "state.json"
         self.skill = options["skill_id"].strip()
@@ -344,6 +389,7 @@ class Monitor:
                         pending=self.pending, confirmed=self.confirmed, checked=self.checked,
                         automatic=all(self.credentials.values()), warning=self.warning,
                         mode=self.login.mode, offer=self.offer, outcome=self.outcome,
+                        starter=self.starter, setup_target=self.target if self.initial else None,
                         matches=self.matches, manual_revision=self.manual_revision(),
                         recognition=self.recognition, import_result=self.import_result,
                         access=self.access, return_url=RETURN_URL,
@@ -369,7 +415,7 @@ class Monitor:
                 raise ValueError
             with self.lock:
                 self.login.save(values, mode)
-                self.approved = self.offer = None
+                self.approved = self.offer = self.starter = None
                 self.matches = self.revision = None
                 self.recognition = self.profile_cache = None
                 self.credentials = values
@@ -425,14 +471,17 @@ class Monitor:
 
     def check(self):
         with self.lock:
+            if self.retired:
+                return
             credentials, generation = self.credentials, self.generation
             job, force, cache = self.job, self.queued, self.profile_cache
             self.checking, self.queued = True, False
             approved, self.approved = self.approved, None
-            self.offer = None
+            self.offer = self.starter = None
             mode = self.login.mode
         review = []
         offer = None
+        starter = None
         model = self.model["interactionModel"]
         version = self.release["version"]
         access = None
@@ -468,7 +517,8 @@ class Monitor:
                 if mode == "read":
                     result = verify(*args)
                 else:
-                    result = verify(*args, review=lambda token, remote: review.append((token, remote)))
+                    result = verify(*args, review=lambda token, remote, tag: review.append((token, remote, tag)),
+                                    initial=self.initial)
                 access = True
                 if result[0] == "current":
                     matches = True
@@ -493,15 +543,22 @@ class Monitor:
             else:
                 recognition = profile(self.skill, self.locale, token, lambda: generation == self.generation)
                 cache = (revision_key, time.monotonic() + 21600, recognition)
-        if review and result[0] == "rebuild" and not self.job:
-            token, remote = review[0]
+        if review and not self.job:
+            token, remote, tag = review[0]
             fingerprint = digest(normalized(remote))
-            revision = digest([self.key, fingerprint, generation])
+            revision = digest([self.key, fingerprint, tag, generation, self.initial])
             known = (isinstance(self.baseline, dict) and isinstance(self.baseline.get("version"), int)
                      and self.baseline["version"] < version and self.baseline.get("digest") == fingerprint)
-            if remote["languageModel"].get("invocationName") != model["languageModel"]["invocationName"]:
+            if self.initial and tag and not tag.startswith("W/") and not self.baseline and not self.attempt:
+                starter = starter_name(remote, model["languageModel"]["invocationName"])
+            if self.initial and not starter:
+                result = "rebuild", "No safe starter install found. Review the model in Amazon before using manual setup."
+            elif starter and approved != revision:
+                offer = revision
+                result = "rebuild", "Starter model detected. Confirm to back it up and install the app model."
+            elif not starter and remote["languageModel"].get("invocationName") != model["languageModel"]["invocationName"]:
                 result = "rebuild", "Invocation names differ. Match the app to Amazon before updating."
-            elif approved == revision or (mode == "auto" and known and self.attempt is None
+            elif approved == revision or (not self.initial and mode == "auto" and known and self.attempt is None
                                           and self.import_result not in ("failed", "unknown", "tracking")):
                 def reserve(path=None):
                     with self.lock:
@@ -540,6 +597,7 @@ class Monitor:
             self.checking = False
             self.last_check = time.monotonic()
             self.offer = offer
+            self.starter = starter if offer else None
             self.status, self.detail = result
             self.checked = datetime.now(timezone.utc).isoformat()
             if matches is not None and (not revision_key or revision_key != self.confirmed_revision):
@@ -596,16 +654,22 @@ class Monitor:
         self.sent = signature
 
     def run(self):
-        while True:
+        while not self.retired:
             self.wake.clear()
             with self.lock:
-                remaining = self.cooldown()
+                if self.retired:
+                    return
+                if self.initial and not all(self.credentials.values()):
+                    remaining = 900
+                else:
+                    remaining = self.cooldown()
             if remaining <= 0:
                 self.check()
             delay = remaining if remaining > 0 else {"building": 60, "unverified": 900}.get(
                 self.status, 21600)
             try:
-                self.notify()
+                if not self.initial:
+                    self.notify()
             except Exception:
                 delay = min(delay, 60)  # Core may not be ready on startup.
             self.wake.wait(delay)

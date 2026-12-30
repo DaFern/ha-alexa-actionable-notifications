@@ -209,13 +209,40 @@ def public_app(values, observe=None):
     return receive
 
 
-def ingress_app(values, hostname, public_alive, controller=None, evidence=None, monitor=None):
+def ingress_app(values, hostname, public_alive, controller=None, evidence=None, monitor=None, directory=None):
     # A fresh per-process value both binds forms to this boot and lets the
     # browser distinguish a restart from the old process still responding.
     boot = secrets.token_hex(24)
     testing = threading.Lock()
+    setup_lock = threading.Lock()
     assets = {route: (path.read_bytes(), mime)
               for route, (path, mime) in ASSETS.items()}
+
+    def prepare_model(data):
+        nonlocal monitor
+        if (configured(values) or directory is None or not isinstance(data, dict)
+                or data.keys() != {"skill_id", "model_locale", "invocation_name"}
+                or not all(isinstance(v, str) for v in data.values())
+                or not re.fullmatch(r"amzn1\.ask\.skill\.[a-zA-Z0-9-]{1,128}", data["skill_id"])
+                or data["model_locale"] not in LOCALES or not valid_invocation(data["invocation_name"])):
+            raise ValueError
+        if monitor and monitor.setup_options == data:
+            return monitor.snapshot()
+        candidate = Monitor(data, core, directory, initial=True)
+        if candidate.login.path.exists():
+            saved = json.loads(candidate.login.path.read_text())
+            if any(saved["credentials"].values()) and (
+                    saved["skill"] != candidate.skill or saved["locale"] != candidate.locale):
+                raise ValueError
+        if monitor:
+            with monitor.lock:
+                if monitor.checking or monitor.queued or monitor.job or all(monitor.credentials.values()):
+                    raise ValueError
+                monitor.retired = True
+                monitor.wake.set()
+        monitor = candidate
+        threading.Thread(target=monitor.run, daemon=True).start()
+        return monitor.snapshot()
 
     def submit(env, start):
         if (env.get("HTTP_X_SETUP_BOOT") != boot
@@ -226,6 +253,18 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None, 
             if not 0 < size <= 4096 or env["CONTENT_TYPE"] != "application/json":
                 raise ValueError
             raw = json.loads(env["wsgi.input"].read(size))
+            if (not configured(values) and controller and controller.state != "idle"
+                    and env["PATH_INFO"] != "/apply"):
+                return response(start, "409 Conflict")
+            if env["PATH_INFO"] == "/prepare-model":
+                try:
+                    state = prepare_model(raw)
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    return response(start, "409 Conflict")
+                return response(start, "200 OK", json.dumps(state).encode(), "application/json")
+            if monitor and monitor.initial and env["PATH_INFO"] in ("/amazon-login", "/model-action"):
+                if env.get("HTTP_X_MODEL_TARGET") != monitor.target:
+                    return response(start, "409 Conflict")
             if env["PATH_INFO"] == "/amazon-login":
                 if not monitor:
                     raise ValueError
@@ -275,6 +314,12 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None, 
                     if locale not in LOCALES:
                         raise ValueError
                     raw["model_locale"] = locale
+                if monitor and monitor.initial:
+                    with monitor.lock:
+                        if monitor.approved or monitor.checking or (
+                                (all(monitor.credentials.values()) or monitor.job) and
+                                any(raw.get(k) != v for k, v in monitor.setup_options.items())):
+                            return response(start, "409 Conflict")
         except (ValueError, KeyError, RecursionError):
             return response(start, "400 Bad Request")
         if env["PATH_INFO"] == "/trial":
@@ -301,8 +346,11 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None, 
         if env.get("REMOTE_ADDR") != SUPERVISOR:
             return response(start, "403 Forbidden")
         path = env["PATH_INFO"]
-        if path in ("/apply", "/trial", "/model-action", "/amazon-login") and env["REQUEST_METHOD"] == "POST":
-            return submit(env, start)
+        if path in ("/apply", "/trial", "/model-action", "/amazon-login", "/prepare-model") and env["REQUEST_METHOD"] == "POST":
+            if configured(values) or path == "/trial":
+                return submit(env, start)
+            with setup_lock:
+                return submit(env, start)
         if env["REQUEST_METHOD"] != "GET":
             return response(start, "405 Method Not Allowed")
         if path == "/health":
@@ -333,19 +381,18 @@ def main():
     values = settings(initial)
     monitor = None
     directory = None
-    if configured(values):
-        try:
-            directory = storage()
-            if os.getuid() == 0:
-                os.chown(directory, 65534, 65534, follow_symlinks=False)
-        except (OSError, ValueError, KeyError):
-            directory = None
-            print("Model monitoring unavailable. Check model files and app storage.")
+    try:
+        directory = storage()
+        if os.getuid() == 0:
+            os.chown(directory, 65534, 65534, follow_symlinks=False)
+    except (OSError, ValueError, KeyError):
+        directory = None
+        print("Model monitoring unavailable. Check model files and app storage.")
     if os.getuid() == 0:
         os.setgroups([])
         os.setgid(65534)
         os.setuid(65534)
-    if directory is not None:
+    if directory is not None and configured(values):
         try:
             monitor = Monitor(initial, core, directory)
         except (OSError, ValueError, KeyError):
@@ -358,7 +405,7 @@ def main():
     evidence = set()  # Only milestone names, scoped to this process.
     public = create_server(public_app(values, evidence.add), port=8590, threads=4, **limits)
     worker = threading.Thread(target=public.run, daemon=True)
-    guide = ingress_app(values, socket.gethostname(), worker.is_alive, SelfConfig(initial), evidence, monitor)
+    guide = ingress_app(values, socket.gethostname(), worker.is_alive, SelfConfig(initial), evidence, monitor, directory)
     admin = create_server(guide, port=8099, threads=2, **limits)
     worker.start()
     if monitor:

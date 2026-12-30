@@ -177,15 +177,20 @@
       <p class="note">Already have a working skill? Keep it enabled while you test the new one. Use the new skill’s ID here. You’ll review and save these settings in step 6.</p>
     </section>
     <section hidden>
-      <h1>Build the <span id="modelLocale"></span> model</h1>
-      <p>Download the English model with your invocation name: <b id="modelName"></b>.</p>
-      <button class="primary" id="download">Download model ↓</button>
+      <h1>Set up the <span id="modelLocale"></span> model</h1>
+      <p>Invocation name: <b id="modelName"></b></p>
+      <p id="modelGuide" role="status"></p>
+      <div id="modelSetup"></div>
+      <details id="manualModel">
+      <summary>Set up manually instead · JSON download</summary>
+      <button id="download">Download model ↓</button>
       <ol>
         <li>Open your new skill in the developer console. Under <b>Build</b>, select <b id="editorLocale"></b> in the language menu.</li>
         <li>Open <b>Interaction Model → JSON Editor</b>. Upload <b id="modelFile"></b> to replace the starter model.</li>
         <li>Check that <b>invocationName</b> matches the spoken name above. Click <b>Save Model</b>, then <b>Build Model</b>. Wait for <b>Full Build Successful</b>. If it fails, open <b>Build History</b> to see the error.</li>
       </ol>
       <p class="note">Amazon uses the selected console language, not the filename. All five locales share the same English phrases. Amazon builds and real Echo behaviour are unverified for this preview. For another Echo language on the list, add that locale to the same skill and repeat the upload and build for it.</p>
+      </details>
     </section>
     <section hidden>
       <h1>Set the HTTPS endpoint</h1>

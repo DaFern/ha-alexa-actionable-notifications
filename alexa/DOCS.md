@@ -61,7 +61,17 @@ registration and account linking. Use a private development skill.
 3. In **Skills → View Skill ID**, copy the new ID into the guide. Enter your
    public Home Assistant address. Check the spoken invocation name against
    your integration. The guide uses the integration entry title for new setups.
-4. Download the JSON in step 3. In **Build**, select the matching locale,
+4. In Step 3 [connect to Amazon](#optional-automatic-verification) over HTTPS.
+   If the model matches, continue. For a recognised empty or Hello World
+   starter, review the skill ID, language and invocation name and confirm
+   **Back up and install**. This changes the development skill immediately,
+   before Step 6 activates the endpoint. Wait for the import and checks.
+   Both write modes require this confirmation. If Amazon omits build status,
+   a readable starter with a strong revision can still be installed; this
+   does not establish a baseline for unattended updates.
+5. For Read only, missing locales or unrecognised models, review existing
+   edits first. Add the locale in Amazon if needed. Expand **Set up manually
+   instead** and download the JSON. In **Build**, select the matching locale,
    open **Interaction Model → JSON Editor**, upload, **Save Model**, then
    **Build Model**. Wait for success. Alexa uses the console locale, not the
    filename. All five locales share English phrases and slots. For another
@@ -100,8 +110,8 @@ No publishing is required.
 
 ### Optional automatic verification
 
-1. Open Home Assistant over HTTPS in a browser. After saving the skill and
-   Echo language, expand the status bar above the steps and select **Connect to Amazon**.
+1. Open Home Assistant over HTTPS in a browser. In Step 3, or in the
+   expandable status bar after setup, select **Connect to Amazon**.
    The bar stays collapsed until you open it. **Healthy** means the model
    matches, the sample phrases passed and the build was verified by Amazon or
    confirmed manually for that revision. Expand it to see which.

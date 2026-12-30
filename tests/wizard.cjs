@@ -62,7 +62,12 @@ async function open(t, data, site = "https://guide.test") {
 }
 
 test("Prepare gates all steps, refreshes on return and carries the companion name into the model", async t => {
-  const data = {"/settings.json": settings, "/prerequisites.json": {media: "missing", companion: "missing"}};
+  const data = {"/settings.json": settings, "/prerequisites.json": {media: "missing", companion: "missing"},
+    "/prepare-model": draft => {
+      assert.deepEqual(draft, {skill_id: "amzn1.ask.skill.test", invocation_name: "my helper", model_locale: "en-GB"});
+      return {locale: "en-GB", setup_target: "draft", automatic: false, return_url: "https://example.org/return",
+        status: "unverified", version: 1, warning: "", detail: ""};
+    }};
   const page = await open(t, data);
   await page.waitForSelector("#mediaInstall:not([hidden])");
   assert.equal(await page.$eval("#buildPanel", e => e.hidden), true);
@@ -98,7 +103,17 @@ test("Prepare gates all steps, refreshes on return and carries the companion nam
   await page.$eval("#invocation_name", el => el.value = "my helper");
   await page.click("#next");
   assert.equal(await page.$eval("#modelName", el => el.textContent), "my helper");
+  await page.waitForSelector("#modelSetup #amazonConnect:enabled", {visible: true});
+  assert.equal(await page.$eval("#download", el => el.closest("details").open), false);
+  await page.click("#manualModel summary");
+  await page.waitForSelector("#download", {visible: true});
+  await page.click("#manualModel summary");
+  assert.equal(await page.$eval("#amazonReturn", el => el.textContent.includes("https://example.org/return")), true);
+  await page.click("#amazonConnect");
+  await page.waitForSelector("#amazonGuide", {visible: true});
+  assert.equal(await page.$eval("#amazonMode", el => el.value), "auto");
   await page.click("#next");
+  assert.equal(await page.$eval("#buildPanel", el => el.hidden), true);
   await page.click("#next");
   await page.click("#next");
   await page.waitForSelector("#region", {visible: true});
@@ -106,6 +121,42 @@ test("Prepare gates all steps, refreshes on return and carries the companion nam
   await page.click("#next");
   await page.waitForSelector("#apply:enabled", {visible: true});
   assert.equal(await page.$eval("#reviewName", el => el.textContent), "my helper");
+});
+
+test("Step 3 reuses a matching connection and restores compact status on Next", async t => {
+  const options = {...settings.options, skill_id: "amzn1.ask.skill.test", ha_url: "https://example.org"};
+  const model_status = {locale: "en-GB", version: 1, status: "current", automatic: true,
+    mode: "auto", access: true, matches: true, recognition: {passed: 6, total: 6, failed: []}};
+  const page = await open(t, {"/settings.json": {...settings, configured: true, options, model_status},
+    "/echoes.json": {status: "ready", echoes: []}});
+  await page.click("nav button:nth-child(3)");
+  await page.waitForSelector("#modelSetup #recognition", {visible: true});
+  assert.match(await page.$eval("#modelGuide", e => e.textContent), /No upload needed/);
+  assert.match(await page.$eval("#recognition", e => e.textContent), /6\/6/);
+  assert.ok(await page.$eval("#amazonUpdate", e => e.hidden));
+  await page.click("#next");
+  await page.waitForSelector("header + #buildPanel:not([open])", {visible: true});
+});
+
+test("Step 3 confirms the draft skill before requesting a starter import", async t => {
+  const options = {...settings.options, backend: "adventures", skill_id: "amzn1.ask.skill.test", ha_url: "https://example.org"};
+  const state = {locale: "en-GB", setup_target: "target", version: 1, status: "rebuild", automatic: true,
+    mode: "auto", access: true, matches: false, starter: "hello world", offer: "review", return_url: "https://example.org/return"};
+  const calls = [];
+  const page = await open(t, {"/settings.json": {...settings, options, model_status: state},
+    "/prepare-model": () => state,
+    "/model-action": data => { calls.push(data); return Object.assign(state, {offer: null, queued: true}); }});
+  await page.select("#locale", "en-GB");
+  await page.click("nav button:nth-child(3)");
+  await page.waitForSelector("#amazonUpdate", {visible: true});
+  page.once("dialog", dialog => {
+    assert.match(dialog.message(), /amzn1.ask.skill.test.*en-GB.*hello world.*notification helper/);
+    dialog.accept();
+  });
+  await page.click("#amazonUpdate");
+  await page.waitForSelector("#amazonUpdate", {hidden: true});
+  assert.deepEqual(calls, [{action: "update", revision: "review"}]);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 
 test("an interrupted check is recoverable and does not recommend reinstalling", async t => {

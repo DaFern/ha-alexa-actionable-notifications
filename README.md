@@ -9,7 +9,7 @@ app** and **English Alexa interaction model**. Host the skill on Home
 Assistant OS, or use the same skill code on AWS Lambda. Each household creates
 its own development skill in the Alexa Developer Console.
 
-**App 0.1.17 and integration 0.1.7 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
+**App 0.1.18 and integration 0.1.7 preview:** The protocol, signed HTTP requests and Alexa SDK have offline
 tests. Verify the model build and an Echo conversation for your locale.
 Version 0.1.0 accepts UK English only. The five-locale guide and handler
 must be used together for other English locales.
@@ -60,8 +60,11 @@ Keep the entry title the same as that name so the guide can match it.
 
 ### 3. Create and test the skill
 
-After applying the settings, expand the status bar above the steps and select **Connect to Amazon** in
+In Step 3 select **Connect to Amazon** in
 the app to [enable model checks or opt into development updates](alexa/DOCS.md#optional-automatic-verification).
+For a recognised starter, confirm **Back up and install** to install the model
+before Apply. Matching models need no upload. Manual JSON setup is available
+under **Set up manually instead**. After setup, expand the status bar to manage the connection.
 Automatic is preselected for new connections. Review the permissions before
 connecting or choose Ask before updating or Read only. Existing modes are preserved.
 Six silent phrase checks test recognition separately from build verification.

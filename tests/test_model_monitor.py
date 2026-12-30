@@ -396,6 +396,40 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(self.monitor(model_locale="en-US").snapshot()["mode"], "read")
         return self.monitor()
 
+    def test_initial_starter_requires_fresh_approval_even_without_status(self):
+        self.connect("auto")
+        monitor = mm.Monitor(self.options, self.core, self.directory, initial=True)
+        language = dict(invocationName="hello world", intents=[dict(name="AMAZON.HelpIntent")])
+        def check(tag):
+            self.request.side_effect = [({"access_token": "fixture"}, None), ({}, None),
+                                        ({"manifest": {}}, None),
+                                        ({"interactionModel": {"languageModel": language}}, tag)]
+            monitor.check()
+        with patch.object(mm.skill_package, "update") as update:
+            for tag in (None, 'W/"weak"'):
+                check(tag)
+                self.assertIsNone(monitor.offer)
+            language["intents"].append(dict(name="Custom"))
+            check("one")
+            self.assertIsNone(monitor.offer)
+            language["intents"].pop()
+            check("one")
+            self.assertEqual(monitor.snapshot()["starter"], "hello world")
+            self.assertTrue(monitor.approve(monitor.offer))
+            check("two")
+            update.assert_not_called()
+            self.assertTrue(monitor.approve(monitor.offer))
+            check("two")
+            update.assert_called_once()
+            self.assertTrue(update.call_args.args[5]({"languageModel": language}))
+            self.assertFalse(update.call_args.args[5]({"languageModel": dict(language, types=["custom"])}))
+            self.assertIsNone(monitor.baseline)
+            self.amazon(monitor.model)
+            monitor.check()
+            self.assertTrue(monitor.matches)
+            self.assertIsNone(monitor.offer)
+            update.assert_called_once()
+
     def test_approval_bound_to_remote_model_and_disconnect(self):
         monitor = self.connect("ask")
         remote = deepcopy(monitor.model)

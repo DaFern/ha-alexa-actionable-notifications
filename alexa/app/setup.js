@@ -2,7 +2,7 @@
 const el = id => document.getElementById(id);
 const steps = [...document.querySelectorAll("section")];
 const tabs = [...document.querySelectorAll("nav button")];
-const PREPARE = 0, SKILL = 1, LINK = 4, APPLY = 5, TEST = 6;
+const PREPARE = 0, SKILL = 1, MODEL = 2, LINK = 4, APPLY = 5, TEST = 6;
 let current = PREPARE, app, model, draft, applying = false;
 let ready = false, detectedName;
 
@@ -254,7 +254,7 @@ async function amazonAction(action) {
   for (const id of ["amazonBegin", "amazonCancel", "amazonSave", "amazonDisconnect"]) el(id).disabled = true;
   try {
     const result = await load("./amazon-login", {
-      method: "POST", headers: {"Content-Type": "application/json", "X-Setup-Boot": app.boot},
+      method: "POST", headers: modelHeaders(),
       body: JSON.stringify(data), signal: AbortSignal.timeout(20000),
     });
     if (action === "begin") {
@@ -318,13 +318,64 @@ function skillHealth(state) {
   return ["review", "Alexa skill verification incomplete"];
 }
 
+let modelTarget, wasOpen;
+function modelHeaders() {
+  const headers = {"Content-Type": "application/json", "X-Setup-Boot": app.boot};
+  if (!app.configured && modelTarget) headers["X-Model-Target"] = modelTarget;
+  return headers;
+}
+
+async function showModel(options) {
+  const guide = el("modelGuide");
+  const panel = el("buildPanel");
+  guide.textContent = "Checking setup…";
+  if (app.configured) {
+    if (!matches(app, options)) {
+      guide.textContent = "These settings differ from the active skill. Use manual setup below or apply the changes before connecting.";
+      return;
+    }
+  } else {
+    modelTarget = null;
+    try {
+      const {skill_id, invocation_name, model_locale} = options;
+      const state = await load("./prepare-model", {
+        method: "POST", headers: modelHeaders(),
+        body: JSON.stringify({skill_id, invocation_name, model_locale}),
+      });
+      if (current !== MODEL || draft !== options) return;
+      if (!state.setup_target) throw new Error();
+      modelTarget = state.setup_target;
+      el("amazonReturn").replaceChildren();
+      block("amazonReturn", "Allowed Return URLs", state.return_url);
+      app.model_status = state;
+    } catch {
+      guide.textContent = "Automatic setup unavailable. Check the skill and language in Step 2 against any existing connection, or use manual setup below.";
+      return;
+    }
+  }
+  wasOpen = panel.open;
+  el("modelSetup").append(panel);
+  panel.open = true;
+  buildReport(app);
+}
+
 function buildReport(settings) {
   const state = settings.model_status;
+  const inline = el("modelSetup").contains(el("buildPanel"));
+  if (!settings.configured && (!inline || !modelTarget || state?.setup_target !== modelTarget)) return;
   app.model_status = state;
   el("amazonPanel").hidden = !state;
-  el("buildPanel").hidden = !settings.configured;
-  if (!settings.configured) return;
-  const [health, text] = skillHealth(state);
+  el("buildPanel").hidden = false;
+  if (inline) {
+    el("modelGuide").textContent = !state ? "Use manual setup below." :
+      !state.automatic ? "Connect to Amazon over HTTPS to check this skill and install the model. You’ll confirm before the app replaces a starter model." :
+      state.checking || state.queued || ["building", "updating"].includes(state.status) ? "Please wait while the app checks progress." :
+      state.matches ? "The model matches. No upload needed. Review the checks below, then choose Next." :
+      state.starter ? `Amazon starter: “${state.starter}”. Choose Back up and install to use “${draft.invocation_name}”.` :
+      state.mode === "read" ? "Read only checks the skill. Use manual setup below to install the model." :
+      "Review the status below before continuing.";
+  }
+  const [health, text] = state?.starter && state.offer ? ["review", "Starter model detected"] : skillHealth(state);
   el("buildPanel").dataset.health = health;
   el("healthText").textContent = text;
   if (!state) {
@@ -340,7 +391,7 @@ function buildReport(settings) {
   const label = modelOnly ? (state.matches ? "✓ Interaction model up to date" : "Interaction model differs") :
     state.pending && state.status === "unverified" ? "Model update · Check rebuild" :
     state.confirmed === "manual" && !state.automatic ? "Manually confirmed" : names[state.status];
-  el("buildState").textContent = `${label} · Model v${state.version} · ${state.locale || "Choose language"}`;
+  el("buildState").textContent = `${inline && !state.automatic ? "Ready to connect" : label} · Model v${state.version} · ${state.locale || "Choose language"}`;
   const checks = state.recognition;
   const imports = {
     tracking: "Import in progress. Tracking automatically.",
@@ -364,9 +415,10 @@ function buildReport(settings) {
   const explanation = state.matches ? "Amazon didn’t return build status. We’ll check again automatically in 15 minutes." :
     "Review your development model in Amazon. Updates are paused until Amazon reports a successful build.";
   el("buildDetail").textContent = (modelOnly ? explanation : state.detail) + " " + state.warning;
+  el("buildDetail").hidden = inline && !state.automatic && !state.warning;
   el("buildTime").textContent = state.automatic && state.checked ?
     `Last check: ${new Date(state.checked).toLocaleString()}` : "";
-  el("buildHelp").hidden = !state.locale;
+  el("buildHelp").hidden = inline || !state.locale;
   el("buildNotice").textContent = `${settings.options.invocation_name} · ${state.notice}`;
   el("buildCheck").hidden = !state.automatic || !state.locale;
   el("amazonCheckHelp").hidden = !state.automatic;
@@ -380,12 +432,13 @@ function buildReport(settings) {
     (busy ? "Checking Amazon…" : state.access === false ? "Verification failed" : state.access ? "Connected to Amazon" : "Credentials saved") :
     !state.locale ? "Not connected · Save your Echo language first." :
     "Not connected · Optional";
-  el("amazonConnect").hidden = !!state.automatic;
+  el("amazonConnect").hidden = !!state.automatic || !el("amazonGuide").hidden;
   const modes = {read: "Read only", ask: "Ask before updating", auto: "Automatic"};
   el("amazonHeading").textContent = state.automatic ? "Alexa skill health" : "Automatic Amazon verification";
   el("amazonManage").hidden = !state.automatic;
   if (state.automatic) el("amazonStatus").textContent += ` · ${modes[state.mode] || modes.read}`;
   el("amazonUpdate").hidden = !state.offer;
+  el("amazonUpdate").textContent = state.starter ? "Back up and install" : "Update Amazon model";
   el("amazonUpdate").disabled = !secure;
   el("amazonConnect").disabled = !state.locale || !secure;
   el("amazonDisconnect").hidden = !state.automatic;
@@ -402,22 +455,25 @@ async function modelAction(action) {
   if (submittingModel || amazonBusy) return;
   const feedback = el("buildFeedback");
   const data = {action};
+  const options = app.configured ? app.options : draft;
   if (action === "acknowledge" && app.model_status.automatic) {
     const state = app.model_status;
-    if (!state.manual_revision || !confirm(`Did you verify Full Build Successful for ${app.options.invocation_name} (${state.locale}) after the last edit? This records your confirmation only. It does not authorise automatic updates.`)) return;
+    if (!state.manual_revision || !confirm(`Did you verify Full Build Successful for ${options.invocation_name} (${state.locale}) after the last edit? This records your confirmation only. It does not authorise automatic updates.`)) return;
     data.revision = state.manual_revision;
   }
   if (action === "update") {
     const state = app.model_status;
     if (!state.offer || !window.isSecureContext ||
-        !confirm(`Replace the ${state.locale} development model for ${app.options.invocation_name} with v${state.version}? Any custom model edits will be lost. Review them in Amazon first. The app will back up and re-import the package.`)) return;
+        !confirm(state.starter ?
+          `Back up ${options.skill_id} and replace its ${state.locale} development starter “${state.starter}” with “${options.invocation_name}” v${state.version}? This changes Amazon now, before Apply. Nothing is published.` :
+          `Replace the ${state.locale} development model for ${options.invocation_name} with v${state.version}? Any custom model edits will be lost. Review them in Amazon first. The app will back up and re-import the package.`)) return;
     data.revision = state.offer;
   }
   submittingModel = true;
   checkProgress();
   try {
     const state = await load("./model-action", {
-      method: "POST", headers: {"Content-Type": "application/json", "X-Setup-Boot": app.boot},
+      method: "POST", headers: modelHeaders(),
       body: JSON.stringify(data), signal: AbortSignal.timeout(15000),
     });
     buildReport({...app, model_status: state});
@@ -463,7 +519,17 @@ function show(index) {
     error = ["region", "Choose your Amazon account region to see the Client ID."];
   }
   if (index !== LINK) el("secret").replaceChildren();
+  if (el("modelSetup").contains(el("buildPanel"))) {
+    if (amazonBusy || submittingModel) return;
+    closeAmazon();
+    document.querySelector("header").after(el("buildPanel"));
+    el("buildPanel").open = wasOpen;
+    el("buildPanel").hidden = !app.configured;
+    if (app.configured) buildReport(app);
+    else app.model_status = null;
+  }
   current = index;
+  if (index === MODEL) showModel(draft);
   tabs.forEach((tab, i) => {
     tab.setAttribute("aria-current", i === index ? "step" : "false");
     steps[i].hidden = i !== index;
@@ -652,6 +718,7 @@ async function start() {
   for (const key of ["skill_id", "ha_url", "invocation_name"]) el(key).value = app.options[key];
   for (const [code, label] of Object.entries(app.locales))
     el("locale").add(new Option(`${label} · ${code}`, code));
+  if (!app.configured) app.model_status = null;
   if (app.model_status?.locale) el("locale").value = app.model_status.locale;
   block("profileFields", "Security Profile Name", "Actionable Notifications");
   block("profileFields", "Security Profile Description", "Check and update my development skill");
