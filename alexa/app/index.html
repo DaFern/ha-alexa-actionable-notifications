@@ -15,7 +15,16 @@
   </header>
   <aside id="buildPanel" hidden>
     <strong id="buildState" role="status"></strong>
+    <div id="buildEvidence" hidden></div>
     <div id="buildDetail"></div>
+    <details id="buildDiagnostics" hidden>
+      <summary>Amazon status details</summary>
+      <small id="buildTechnical"></small>
+    </details>
+    <div id="connectedConfirm" hidden>
+      <p>Optional: check <a href="https://developer.amazon.com/alexa/console/ask" target="_blank" rel="noopener noreferrer">Alexa Developer Console ↗</a> → your skill → Build History. Only confirm if the latest full build for this language succeeded after the last edit.</p>
+      <button id="confirmRevision">Confirm successful build manually</button>
+    </div>
     <small id="buildTime"></small>
     <details id="buildHelp">
       <summary>Model download and rebuild instructions</summary>

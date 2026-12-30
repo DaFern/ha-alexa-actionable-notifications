@@ -170,7 +170,7 @@ class ModelTests(unittest.TestCase):
         def checking(*args):
             monitor.connection({"action": "disconnect"})
             args[-1]("stale")
-            return "current", "stale"
+            return "current", "stale", "revision"
         with patch.object(mm, "verify", checking):
             monitor.check()
         self.assertEqual(monitor.status, "unverified")
@@ -242,13 +242,15 @@ class ModelTests(unittest.TestCase):
         monitor.baseline = dict(version=1, digest=mm.digest(mm.normalized(remote["interactionModel"])))
         monitor.release["version"] = 2
         with patch.object(mm.skill_package, "update") as update:
-            for expected in ("matches", "differs from"):
+            for expected in (True, False):
                 self.request.side_effect = [
                     (dict(access_token="fixture"), None), ({"private-key": "private"}, None),
                     ({"manifest": {"private": True}, "interactionModel": ["private"]}, None),
                     (remote, "revision")]
                 monitor.check()
-                self.assertIn(expected, monitor.detail)
+                self.assertIs(monitor.snapshot()["matches"], expected)
+                self.assertTrue(monitor.access)
+                self.assertEqual(bool(monitor.snapshot()["manual_revision"]), expected)
                 self.assertIn("interactionModel:list", monitor.detail)
                 self.assertNotIn("private", monitor.detail)
                 self.assertEqual(monitor.status, "unverified")
@@ -257,6 +259,45 @@ class ModelTests(unittest.TestCase):
                 self.assertEqual(monitor.baseline["version"], 1)
                 monitor.model["interactionModel"]["languageModel"]["intents"].pop()
             update.assert_not_called()
+
+    def test_manual_revision_and_automatic_confirmation_are_distinct(self):
+        monitor = self.connect("auto")
+
+        def without_status(tag):
+            self.request.side_effect = [
+                (dict(access_token="fixture"), None), ({}, None),
+                ({"manifest": {}}, None), (monitor.model, tag)]
+            monitor.check()
+
+        without_status("revision")
+        key = monitor.snapshot()["manual_revision"]
+        self.assertTrue(key)
+        self.assertFalse(monitor.acknowledge())
+        self.assertFalse(monitor.acknowledge("stale"))
+        self.assertTrue(monitor.acknowledge(key))
+        monitor = self.monitor()
+        without_status("revision")
+        self.assertEqual(monitor.confirmed, "manual")
+        self.assertIsNone(monitor.baseline)
+        self.assertIsNone(monitor.snapshot()["manual_revision"])
+        self.amazon(monitor.model)
+        monitor.check()
+        self.assertEqual(monitor.confirmed, "amazon")
+        self.assertTrue(monitor.baseline)
+        monitor = self.monitor()
+        without_status("revision")
+        self.assertEqual(monitor.confirmed, "amazon")
+        self.assertEqual(monitor.status, "unverified")
+        without_status("new-revision")
+        self.assertIsNone(monitor.confirmed)
+        self.assertFalse(monitor.acknowledge(key))
+        self.assertTrue(monitor.acknowledge(monitor.snapshot()["manual_revision"]))
+        self.amazon(monitor.model, "FAILED")
+        monitor.check()
+        self.assertIsNone(monitor.confirmed)
+        self.assertIsNone(monitor.snapshot()["manual_revision"])
+        without_status(None)
+        self.assertIsNone(monitor.snapshot()["manual_revision"])
 
     def test_rate_limit_stops_followup_requests(self):
         monitor = self.monitor(**self.auto)
@@ -275,7 +316,7 @@ class ModelTests(unittest.TestCase):
             monitor.wake.clear()
             monitor.request_check()
             observed.append(monitor.snapshot())
-            return "current", "Verified"
+            return "current", "Verified", "revision"
 
         with patch.object(mm, "verify", checking), patch.object(mm.time, "monotonic") as clock:
             clock.return_value = 100

@@ -309,11 +309,22 @@ function buildReport(settings) {
   }
   const names = {current: "Up to date", failed: "Build failed", building: "Building", updating: "Updating",
     rebuild: "Rebuild required", unverified: "Unverified"};
-  const label = state.pending && state.status === "unverified" ? "Model update · Check rebuild" :
+  const modelOnly = state.automatic && state.status === "unverified" && typeof state.matches === "boolean";
+  const evidence = state.confirmed === "manual" ? "Build confirmed manually" :
+    state.confirmed === "amazon" ? "Previously verified by Amazon for this revision" : "Build status unavailable";
+  const label = modelOnly ? (state.matches ? "✓ Interaction model up to date" : "Interaction model differs") :
+    state.pending && state.status === "unverified" ? "Model update · Check rebuild" :
     state.confirmed === "manual" && !state.automatic ? "Manually confirmed" : names[state.status];
   el("buildState").textContent = `${label} · Model v${state.version} · ${state.locale || "Choose language"}`;
   el("buildPanel").classList.toggle("warn", state.pending);
-  el("buildDetail").textContent = state.detail + " " + state.warning;
+  el("buildEvidence").hidden = !modelOnly;
+  el("buildEvidence").textContent = evidence;
+  el("buildDiagnostics").hidden = !modelOnly;
+  el("buildTechnical").textContent = modelOnly ? state.detail : "";
+  el("connectedConfirm").hidden = !modelOnly || !state.manual_revision;
+  const explanation = state.matches ? "Amazon didn’t return build status. We’ll check again automatically in 15 minutes." :
+    "Review your development model in Amazon. Updates are paused until Amazon reports a successful build.";
+  el("buildDetail").textContent = (modelOnly ? explanation : state.detail) + " " + state.warning;
   el("buildTime").textContent = state.automatic && state.checked ?
     `Last check: ${new Date(state.checked).toLocaleString()}` : "";
   el("buildHelp").hidden = !state.locale;
@@ -327,12 +338,12 @@ function buildReport(settings) {
     el("buildFeedback").textContent = state.checking ?
       (state.status === "updating" ? state.detail : "Checking Amazon…") :
       state.queued ? "Request queued. Results will appear here." :
-      state.checked ? `${names[state.status]} · ${new Date(state.checked).toLocaleTimeString()}. ${state.detail}` : "";
+      state.checked ? `${modelOnly ? label : names[state.status]} · ${new Date(state.checked).toLocaleTimeString()}. ${modelOnly ? evidence : state.detail}` : "";
   } else el("buildFeedback").textContent = "";
   const secure = window.isSecureContext && location.protocol === "https:";
   el("amazonLocal").hidden = secure;
   el("amazonStatus").textContent = state.automatic ?
-    (busy ? "Checking Amazon…" : state.access === false ? "Verification failed" : state.access ? "Connected" : "Credentials saved") :
+    (busy ? "Checking Amazon…" : state.access === false ? "Verification failed" : state.access ? "Connected to Amazon" : "Credentials saved") :
     !state.locale ? "Not connected · Save your Echo language first." :
     !secure ? "Not connected · Open Home Assistant over HTTPS to connect." : "Not connected · Optional";
   el("amazonConnect").hidden = !!state.automatic;
@@ -356,6 +367,11 @@ async function modelAction(action) {
   if (submittingModel || amazonBusy) return;
   const feedback = el("buildFeedback");
   const data = {action};
+  if (action === "acknowledge" && app.model_status.automatic) {
+    const state = app.model_status;
+    if (!state.manual_revision || !confirm(`Did you verify Full Build Successful for ${app.options.invocation_name} (${state.locale}) after the last edit? This records your confirmation only. It does not authorise automatic updates.`)) return;
+    data.revision = state.manual_revision;
+  }
   if (action === "update") {
     const state = app.model_status;
     if (!state.offer || !window.isSecureContext ||
@@ -627,6 +643,7 @@ async function start() {
   el("amazonDisconnect").onclick = () => amazonAction("disconnect");
   el("buildCheck").onclick = () => modelAction("check");
   el("buildAck").onclick = () => modelAction("acknowledge");
+  el("confirmRevision").onclick = () => modelAction("acknowledge");
   let nextRefresh = 0;
   setInterval(async () => {
     if (!amazonBusy && !document.hidden) showExpiry();

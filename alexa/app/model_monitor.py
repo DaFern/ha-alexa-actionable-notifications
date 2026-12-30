@@ -25,6 +25,15 @@ class BadFormat(CheckError):
     """A response was received, but the expected structure is absent."""
 
 
+class ModelOnly(CheckError):
+    """A readable development model without usable build status."""
+
+    def __init__(self, matches, revision, detail):
+        super().__init__(detail)
+        self.matches = matches
+        self.revision = revision
+
+
 class RequestRejected(CheckError):
     def __init__(self, status, detail):
         super().__init__(detail)
@@ -192,11 +201,11 @@ def verify(skill, locale, model, credentials, rotate=None, review=None):
         # A readable model alone never establishes a successful build or
         # permits an import. Only report the comparison as diagnostic evidence.
         try:
-            remote, _ = read_model(base, locale, token)
+            remote, revision = read_model(base, locale, token)
         except CheckError as download_error:
             raise CheckError(f"{error} {download_error}") from None
-        comparison = "matches" if normalized(remote) == normalized(model["interactionModel"]) else "differs from"
-        raise CheckError(f"Downloaded model {comparison} the app model. Build unverified. {error}") from None
+        matches = normalized(remote) == normalized(model["interactionModel"])
+        raise ModelOnly(matches, revision, str(error)) from None
     if update["status"] == "IN_PROGRESS" or (
             update["status"] == "SUCCEEDED" and full.get("status") == "IN_PROGRESS"):
         return "building", "Amazon is building this locale."
@@ -218,7 +227,7 @@ def verify(skill, locale, model, credentials, rotate=None, review=None):
         if review:
             review(token, remote)
         return "rebuild", "Amazon’s development model differs. Review any custom edits before replacing it."
-    return "current", "Amazon confirmed a successful build of the matching model."
+    return "current", "Amazon confirmed a successful build of the matching model.", revision
 
 
 class Monitor:
@@ -246,6 +255,7 @@ class Monitor:
         self.checked = None
         self.warning = ""
         self.baseline = self.attempt = self.offer = self.approved = None
+        self.matches = self.revision = self.confirmed_revision = None
         self.outcome = ""
         self.target = digest([self.skill, self.locale, options.get("invocation_name")])
         try:
@@ -256,6 +266,8 @@ class Monitor:
                 if self.attempt == self.key:
                     self.outcome = saved.get("outcome", "")
             self.confirmed = saved.get("confirmed") if saved["key"] == self.key else None
+            if self.confirmed:
+                self.confirmed_revision = saved.get("confirmed_revision")
             self.pending = (saved["pending"] or saved["identity"] != self.identity
                             or bool(saved["locale"] and saved["locale"] != self.locale))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -268,7 +280,7 @@ class Monitor:
             tmp.write_text(json.dumps(dict(key=self.key, identity=self.identity, locale=self.locale,
                                             target=self.target, baseline=self.baseline,
                                             attempt=self.attempt, outcome=self.outcome,
-                                            confirmed=self.confirmed,
+                                            confirmed=self.confirmed, confirmed_revision=self.confirmed_revision,
                                             pending=self.pending)))
             tmp.replace(self.path)
             self.warning = ""
@@ -292,6 +304,7 @@ class Monitor:
                         pending=self.pending, confirmed=self.confirmed, checked=self.checked,
                         automatic=all(self.credentials.values()), warning=self.warning,
                         mode=self.login.mode, offer=self.offer, outcome=self.outcome,
+                        matches=self.matches, manual_revision=self.manual_revision(),
                         access=self.access, return_url=RETURN_URL,
                         legacy=any(self.login.legacy.values()))
 
@@ -316,6 +329,7 @@ class Monitor:
             with self.lock:
                 self.login.save(values, mode)
                 self.approved = self.offer = None
+                self.matches = self.revision = None
                 self.credentials = values
                 self.generation += 1
                 self.checked = self.access = self.last_check = None
@@ -335,10 +349,23 @@ class Monitor:
             self.login.save(values, self.login.mode)
             self.credentials = values
 
-    def acknowledge(self):
+    def manual_revision(self):
+        if (self.status == "unverified" and self.matches and self.revision
+                and not self.checking and not self.queued and all(self.credentials.values())
+                and self.confirmed_revision != self.revision):
+            return self.revision
+        return None
+
+    def acknowledge(self, revision=None):
         with self.lock:
-            if not self.locale or self.status != "unverified" or all(self.credentials.values()):
+            if not self.locale or self.status != "unverified":
                 return False
+            if all(self.credentials.values()):
+                if not revision or revision != self.manual_revision():
+                    return False
+            elif revision is not None:
+                return False
+            self.confirmed_revision = revision
             self.confirmed, self.pending = "manual", False
             self.save()
             self.wake.set()
@@ -366,6 +393,7 @@ class Monitor:
         model = self.model["interactionModel"]
         version = self.release["version"]
         access = None
+        matches = revision_key = None
         if not self.locale:
             result = "unverified", "Select your Echo language in step 2 and save in step 6."
         elif not all(credentials.values()):
@@ -379,6 +407,17 @@ class Monitor:
                 else:
                     result = verify(*args, review=lambda token, remote: review.append((token, remote)))
                 access = True
+                if result[0] == "current":
+                    matches = True
+                    revision_key = digest([self.key, result[2]])
+                    result = result[:2]
+                elif result[0] == "rebuild":
+                    matches = False
+            except ModelOnly as evidence:
+                access, matches = True, evidence.matches
+                if matches and evidence.revision and not evidence.revision.startswith("W/"):
+                    revision_key = digest([self.key, evidence.revision])
+                result = "unverified", str(evidence)
             except CheckError as error:
                 access = False
                 result = "unverified", str(error)
@@ -425,23 +464,30 @@ class Monitor:
             if generation != self.generation:
                 return
             self.access = access
+            self.matches, self.revision = matches, revision_key
             self.checking = False
             self.last_check = time.monotonic()
             self.offer = offer
             self.status, self.detail = result
             self.checked = datetime.now(timezone.utc).isoformat()
+            if matches is not None and (not revision_key or revision_key != self.confirmed_revision):
+                self.confirmed = self.confirmed_revision = None
             if self.status == "current":
+                self.confirmed_revision = revision_key
                 self.baseline = dict(version=version, digest=digest(normalized(model)))
                 if self.attempt == self.key:
                     self.outcome = "verified"
                 self.attempt = None
                 self.confirmed, self.pending = "amazon", False
-            elif self.status in ("rebuild", "failed"):
+            elif self.status in ("rebuild", "failed") or (self.status == "unverified" and matches is False):
+                self.confirmed_revision = None
                 if self.attempt == self.key:
                     self.outcome = "attention"
                 else:
                     self.outcome = ""
                 self.confirmed, self.pending = None, True
+            elif self.status == "building":
+                self.confirmed = self.confirmed_revision = None
             self.save()
 
     def notify(self):
@@ -458,8 +504,12 @@ class Monitor:
                         message=f"Amazon confirmed model v{state['version']} for {self.locale}.")
         elif pending:
             action = "create"
+            detail = state["detail"]
+            if state["status"] == "unverified" and state["matches"] is not None:
+                detail = ("Model matches. Build status unavailable." if state["matches"] else
+                          "Development model differs. Build status unavailable.")
             data.update(title="Alexa Actionable Notifications · Check Amazon build",
-                        message=f"Model v{state['version']} {self.locale}: {state['detail']} "
+                        message=f"Model v{state['version']} {self.locale}: {detail} "
                                 "Open the app’s web UI for the model download and rebuild steps.")
         self.core("services/persistent_notification/" + action, data)
         self.sent = signature

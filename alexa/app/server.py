@@ -239,6 +239,12 @@ def ingress_app(values, hostname, public_alive, controller=None, evidence=None, 
                 return response(start, "200 OK", json.dumps(result).encode(), "application/json")
             if env["PATH_INFO"] == "/model-action":
                 if (monitor and isinstance(raw, dict) and raw.keys() == {"action", "revision"}
+                        and raw["action"] == "acknowledge" and isinstance(raw["revision"], str)):
+                    if not monitor.acknowledge(raw["revision"]):
+                        return response(start, "409 Conflict")
+                    return response(start, "200 OK", json.dumps(monitor.snapshot()).encode(),
+                                    "application/json")
+                if (monitor and isinstance(raw, dict) and raw.keys() == {"action", "revision"}
                         and raw["action"] == "update"):
                     if not env.get("HTTP_ORIGIN", "").startswith("https://"):
                         return response(start, "403 Forbidden")

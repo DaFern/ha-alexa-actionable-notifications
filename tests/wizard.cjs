@@ -216,6 +216,35 @@ test("manual check shows progress, safe failure, countdown and successful retry"
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });
 
+test("a matching model stays connected without claiming build success", async t => {
+  const state = {locale: "en-GB", version: 1, status: "unverified", automatic: true, mode: "auto",
+    checked: new Date().toISOString(), access: true, matches: true, manual_revision: "exact",
+    detail: "Full: manifest only", warning: ""};
+  const calls = [];
+  const page = await open(t, {
+    "/settings.json": {...settings, configured: true, model_status: state},
+    "/echoes.json": {status: "ready", echoes: []},
+    "/model-action": data => {
+      calls.push(data);
+      return Object.assign(state, {confirmed: "manual", manual_revision: null});
+    },
+  });
+  await page.waitForSelector("#confirmRevision", {visible: true});
+  assert.match(await page.$eval("#amazonStatus", e => e.textContent), /Connected to Amazon/);
+  assert.match(await page.$eval("#buildState", e => e.textContent), /Interaction model up to date/);
+  assert.match(await page.$eval("#buildEvidence", e => e.textContent), /Build status unavailable/);
+  assert.equal(await page.$eval("#buildDiagnostics", e => e.open), false);
+  page.once("dialog", dialog => dialog.dismiss());
+  await page.click("#confirmRevision");
+  assert.equal(calls.length, 0);
+  page.once("dialog", dialog => dialog.accept());
+  await page.click("#confirmRevision");
+  await page.waitForSelector("#confirmRevision", {hidden: true});
+  assert.deepEqual(calls, [{action: "acknowledge", revision: "exact"}]);
+  assert.match(await page.$eval("#buildEvidence", e => e.textContent), /confirmed manually/);
+  assert.equal(await page.$eval("#amazonDisconnect", e => e.hidden), false);
+});
+
 test("write modes are opt-in and model replacement requires confirmation", async t => {
   const state = {locale: "en-GB", version: 1, status: "rebuild", automatic: false,
     return_url: "https://example.org/return"};

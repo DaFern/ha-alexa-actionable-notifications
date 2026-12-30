@@ -131,7 +131,15 @@ Protect backups accordingly. Checks run on startup and every six hours, every mi
 If Amazon omits usable model status from the filtered response, the app
 requests full skill status. If build evidence is unavailable, an independent
 download can show whether the contents match, but cannot verify the build
-or authorise an update. Diagnostics report only known fields and types.
+or authorise an update. The wizard shows connection, model match and build
+evidence separately. It retries missing build status every 15 minutes.
+For matching content with a usable revision, a previous Amazon confirmation
+for that revision is labelled as historical. Alternatively, after checking
+Full Build Successful for the latest edit in Amazon Build History, you can
+confirm manually while connected. This records only your own confirmation
+for that exact revision. It never creates an automatic update baseline.
+Amazon confirmation takes over automatically when build evidence returns.
+Diagnostics report only known fields and types.
 
 The app reads the development model and checks its revision against the
 successful build for that locale, then compares the contents including your
