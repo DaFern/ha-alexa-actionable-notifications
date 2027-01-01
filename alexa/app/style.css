@@ -73,3 +73,13 @@ li { margin-bottom: 12px; }
 ol { padding-left: 20px; }
 footer { gap: 8px; border-top: 1px solid var(--border); margin-top: 24px; padding-top: 18px; }
 #next { margin-left: auto; }
+.support { flex-wrap: wrap; gap: 12px; margin-top: 12px; padding-top: 16px; color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
+.support-copy { flex: 1 1 220px; min-width: 0; }
+.support-copy p { margin: 0; }
+.support-copy p + p { margin-top: 4px; }
+.support-link { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; max-width: 100%; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 12px; text-decoration: none; }
+.support-link:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.support-link svg { flex-shrink: 0; }
+@media (max-width: 380px) {
+  .support-link { width: 100%; }
+}
